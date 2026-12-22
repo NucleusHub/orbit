@@ -14,6 +14,8 @@ export async function convertToJpeg(inPath, outPath) {
   await sharp(inPath, { failOn: 'none' })
     // Bake in EXIF orientation before the tag is dropped.
     .rotate()
+    // The date and place a photo was taken.
+    .keepExif()
     .jpeg({ quality: 82 })
     .toFile(outPath)
 }
