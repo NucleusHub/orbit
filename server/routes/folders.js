@@ -1,8 +1,10 @@
 import express from 'express'
-import { DeleteObjectsCommand } from '@aws-sdk/client-s3'
 import Folder from '../models/Folder.js'
 import File from '../models/File.js'
-import { s3, BUCKET, signFileToken, rawUrl } from './files.js'
+import { rawUrl } from './files.js'
+import { signFileToken } from '../utils/fileTokens.js'
+import { folderLock, lockedFolderIds } from '../utils/locks.js'
+import { trashFolder } from '../trash.js'
 import { getProgress } from '../transcodeQueue.js'
 import { hashPassword, verifyPassword } from '../utils/password.js'
 import { requireAuth } from '../middleware/auth.js'
@@ -15,12 +17,23 @@ const router = express.Router()
 router.use(requireAuth)
 
 async function rescopeTree(folderId, own) {
-  await File.updateMany({ folderId }, { $set: own })
+  // Trashed items keep their old place; restoring sorts out where they go.
+  await File.updateMany({ folderId, trashedAt: null }, { $set: own })
   const subfolders = await Folder.find({ parentId: folderId }).select('_id')
   if (subfolders.length) {
-    await Folder.updateMany({ parentId: folderId }, { $set: own })
+    await Folder.updateMany({ parentId: folderId, trashedAt: null }, { $set: own })
     for (const sf of subfolders) await rescopeTree(sf._id, own)
   }
+}
+
+async function holdsOthersItems(folderId, profileId) {
+  const others = { ownerId: { $ne: profileId } }
+  if (await File.exists({ folderId, trashedAt: null, ...others })) return true
+  const subfolders = await Folder.find({ parentId: folderId }).select('ownerId')
+  for (const f of subfolders) {
+    if (String(f.ownerId) !== String(profileId) || await holdsOthersItems(f._id, profileId)) return true
+  }
+  return false
 }
 
 router.use(async (req, _res, next) => {
@@ -45,7 +58,8 @@ function serializeFolder(f, req) {
   }
 }
 
-function serializeFile(f, req, folderUnlocked = false) {
+// `lock`: 'open' when the folder's password was given, 'closed' when it's needed.
+function serializeFile(f, req, lock = null) {
   const obj = f.toObject ? f.toObject() : { ...f }
   const { passwordHash, ...rest } = obj
   const prog = getProgress(obj._id)
@@ -56,8 +70,8 @@ function serializeFile(f, req, folderUnlocked = false) {
     transcodeStatus: obj.transcodeStatus || 'none',
     ...(prog ? { transcodeProgress: prog.percent, transcodeEta: prog.eta } : {}),
   }
-  if (passwordHash) return { ...base, protected: true }
-  if (folderUnlocked) return { ...base, url: rawUrl(obj._id, signFileToken(obj._id)) }
+  if (passwordHash || lock === 'closed') return { ...base, protected: true }
+  if (lock === 'open') return { ...base, url: rawUrl(obj._id, signFileToken(obj._id)) }
   return { ...base, url: rawUrl(obj._id) }
 }
 
@@ -98,14 +112,13 @@ router.get('/browse', async (req, res) => {
     const folderId = parentId || null
 
     let parent = null
+    let lock = null
     if (folderId) {
       parent = await Folder.findById(folderId)
       if (!canView(parent, pid, req.gset)) return res.status(404).json({ error: 'Not found' })
-      if (parent.passwordHash) {
-        const pwd = req.headers['x-folder-password']
-        if (!pwd || !verifyPassword(pwd, parent.passwordHash)) {
-          return res.status(401).json({ locked: true })
-        }
+      lock = await folderLock(parent)
+      if (lock && !verifyPassword(req.headers['x-folder-password'] || '', lock)) {
+        return res.status(401).json({ locked: true })
       }
     }
 
@@ -124,7 +137,7 @@ router.get('/browse', async (req, res) => {
 
     res.json({
       folders: folderList.map(f => serializeFolder(f, req)),
-      files: rawFiles.map(f => serializeFile(f, req, !!parent?.passwordHash)),
+      files: rawFiles.map(f => serializeFile(f, req, lock && 'open')),
       breadcrumbs,
     })
   } catch (err) {
@@ -138,11 +151,13 @@ router.get('/search', async (req, res) => {
     if (!q) return res.json({ folders: [], files: [] })
     const regex = new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i')
     const vis = visibleFilter(req)
-    const [folders, files] = await Promise.all([
+    const [folders, files, all] = await Promise.all([
       Folder.find({ ...vis, name: regex }),
       File.find({ ...vis, filename: regex }),
+      Folder.find(vis).select('parentId passwordHash').lean(),
     ])
-    res.json({ folders: folders.map(f => serializeFolder(f, req)), files: files.map(f => serializeFile(f, req)) })
+    const locked = lockedFolderIds(all)
+    res.json({ folders: folders.map(f => serializeFolder(f, req)), files: files.map(f => serializeFile(f, req, locked.has(String(f.folderId)) ? 'closed' : null)) })
   } catch (err) {
     res.status(500).json({ error: err.message })
   }
@@ -237,6 +252,11 @@ router.patch('/:id/move', async (req, res) => {
     const own = childOwnership(targetFolder, pid)
     const newGroup = own.groupId ? String(own.groupId) : null
 
+    // Going to another group or out of one would hand over what others put in the folder.
+    if (oldGroup && oldGroup !== newGroup && await holdsOthersItems(folder._id, pid)) {
+      return res.status(409).json({ error: "This folder has items from other people, so it can't leave the group" })
+    }
+
     folder.parentId = target
     folder.groupId = own.groupId
     folder.ownerId = own.ownerId
@@ -255,39 +275,11 @@ router.delete('/:id', async (req, res) => {
   try {
     const folder = await loadEditable(req, res)
     if (!folder) return
-    await deleteFolderRecursive(folder)
+    await trashFolder(folder, req.profile.profileId)
     res.json({ ok: true })
   } catch (err) {
     res.status(500).json({ error: err.message })
   }
 })
-
-async function deleteObjects(keys) {
-  // S3 DeleteObjects accepts at most 1000 keys.
-  for (let i = 0; i < keys.length; i += 1000) {
-    const chunk = keys.slice(i, i + 1000)
-    try {
-      await s3.send(new DeleteObjectsCommand({
-        Bucket: BUCKET,
-        Delete: { Objects: chunk.map(Key => ({ Key })), Quiet: true },
-      }))
-    } catch (err) {
-      console.error(`Folder delete: failed to remove ${chunk.length} objects: ${err.message}`)
-    }
-  }
-}
-
-async function deleteFolderRecursive(folder) {
-  const scope = folder.groupId ? { groupId: folder.groupId } : { profileId: folder.profileId }
-  const subfolders = await Folder.find({ parentId: folder._id, ...scope })
-  await Promise.all(subfolders.map(deleteFolderRecursive))
-
-  const files = await File.find({ folderId: folder._id, ...scope }).select('objectKey')
-  const keys = files.map(f => f.objectKey).filter(Boolean)
-  if (keys.length) await deleteObjects(keys)
-
-  await File.deleteMany({ folderId: folder._id, ...scope })
-  await Folder.findByIdAndDelete(folder._id)
-}
 
 export default router

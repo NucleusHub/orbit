@@ -14,7 +14,12 @@ const results = ref([])
 const loading = ref(false)
 const search = ref('')
 
-provide('pickFile', file => emit('select', file))
+// The people in the chat can't see the file themselves; the shared link lets them.
+provide('pickFile', async file => {
+  const query = new URL(file.url || '', location.origin).search
+  const res = await fetch(`/api/orbit/files/${file.id}/share${query}`, { method: 'POST', credentials: 'include' })
+  if (res.ok) emit('select', { ...file, ...await res.json() })
+})
 
 const mapFile = f => ({ type: 'file', id: f._id, name: f.filename, mimeType: f.mimeType, size: f.size, url: f.url })
 

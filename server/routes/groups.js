@@ -19,8 +19,8 @@ router.post('/:groupId/teardown', requireAdmin, async (req, res) => {
     const { action, targetProfileId } = req.body
 
     const [files, folders] = await Promise.all([
-      File.find({ groupId }),
-      Folder.find({ groupId }),
+      File.find({ groupId }).setOptions({ withTrashed: true }),
+      Folder.find({ groupId }).setOptions({ withTrashed: true }),
     ])
     if (!files.length && !folders.length) return res.json({ ok: true, empty: true })
 

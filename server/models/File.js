@@ -1,4 +1,5 @@
 import mongoose from 'mongoose'
+import { trashable } from '../utils/trashable.js'
 
 const fileSchema = new mongoose.Schema({
   profileId: { type: mongoose.Schema.Types.ObjectId, ref: 'Profile', index: true },
@@ -20,5 +21,6 @@ const fileSchema = new mongoose.Schema({
 
 fileSchema.index({ profileId: 1, folderId: 1 })
 fileSchema.index({ groupId: 1, folderId: 1 })
+fileSchema.plugin(trashable)
 
 export default mongoose.model('OrbitFile', fileSchema)

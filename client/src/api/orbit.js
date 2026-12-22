@@ -66,6 +66,14 @@ export const api = {
     req('PATCH', `/files/${id}/rename`, { filename }),
   deleteFile: (id) =>
     req('DELETE', `/files/${id}`),
+  getTrash: () =>
+    req('GET', '/trash'),
+  restoreFromTrash: (type, id) =>
+    req('POST', `/trash/${type}/${id}/restore`),
+  deleteFromTrash: (type, id) =>
+    req('DELETE', `/trash/${type}/${id}`),
+  emptyTrash: () =>
+    req('DELETE', '/trash'),
   transcodeFile: (id) =>
     req('POST', `/files/${id}/transcode`),
   convertAll: () =>

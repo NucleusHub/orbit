@@ -9,7 +9,8 @@ const props = defineProps({
 })
 
 async function saveToDrive() {
-  const res = await fetch(`/api/orbit/files/${props.payload.fileId}/save`, {
+  const query = new URL(props.payload.url || '', location.origin).search
+  const res = await fetch(`/api/orbit/files/${props.payload.fileId}/save${query}`, {
     method: 'POST',
     credentials: 'include',
   })

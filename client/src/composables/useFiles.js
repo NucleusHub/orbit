@@ -14,10 +14,14 @@ export function useFiles() {
     loading.value = true
     error.value = null
     lockedFolderId.value = null
+    // A folder inside a locked one opens with the password already given for that one.
+    const outerId = currentFolderId.value
+    const outerPassword = outerId && sessionStorage.getItem(`orbit:pwd:folder:${outerId}`)
     currentFolderId.value = folderId
     try {
-      const password = folderId ? sessionStorage.getItem(`orbit:pwd:folder:${folderId}`) : null
+      const password = folderId ? sessionStorage.getItem(`orbit:pwd:folder:${folderId}`) || outerPassword : null
       const data = await api.browse(folderId, password)
+      if (password && data.breadcrumbs.some(c => c._id === outerId)) sessionStorage.setItem(`orbit:pwd:folder:${folderId}`, password)
       folders.value = data.folders
       files.value = data.files.map(f => {
         if (f.protected && !f.url) {

@@ -101,7 +101,8 @@ async function processFile(fileId) {
       ContentMD5: contentMD5,
     }))
 
-    const fresh = await File.findById(fileId)
+    // Deleted meanwhile: finish anyway, it may be restored.
+    const fresh = await File.findById(fileId).setOptions({ withTrashed: true })
     if (!fresh) {
       await s3.send(new DeleteObjectCommand({ Bucket: BUCKET, Key: newKey })).catch(() => {})
       return

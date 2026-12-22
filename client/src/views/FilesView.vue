@@ -14,8 +14,10 @@ import FilePreviewModal from '../components/FilePreviewModal.vue'
 import PasswordPromptModal from '../components/PasswordPromptModal.vue'
 import SetPasswordModal from '../components/SetPasswordModal.vue'
 import MoveModal from '../components/MoveModal.vue'
+import TrashModal from '../components/TrashModal.vue'
 import SelectionToolbar from '@core/SelectionToolbar.vue'
 import ContextMenu from '@core/ContextMenu.vue'
+import TrashIcon from '@core/TrashIcon.vue'
 import SettingsModal from '../components/SettingsModal.vue'
 import { useSettingsModal } from '@core/useSettingsModal.js'
 import { useFiles } from '../composables/useFiles.js'
@@ -113,6 +115,7 @@ const overflowItems = computed(() => [
   { label: t('orbit.toolbar.gridView'), icon: TOOLBAR_ICONS.grid, action: () => { viewMode.value = 'grid' } },
   { label: t('orbit.toolbar.listView'), icon: TOOLBAR_ICONS.list, action: () => { viewMode.value = 'list' } },
   { divider: true },
+  { label: t('orbit.trash.title'), iconTrash: true, action: () => { showTrash.value = true } },
   { label: t('orbit.toolbar.settings'), icon: TOOLBAR_ICONS.settings, action: openSettings },
 ])
 
@@ -137,6 +140,7 @@ async function handleMoveSelection(targetFolderId) {
   }
 }
 
+const showTrash = ref(false)
 const settingPasswordForSelection = ref(false)
 async function onSetPasswordForSelection(password) {
   try {
@@ -538,6 +542,15 @@ async function executeDelete() {
         </button>
 
         <button
+          @click="showTrash = true"
+          class="group hidden sm:inline-flex cursor-pointer p-2 rounded-xl text-slate-400 dark:text-slate-500 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-black/5 dark:hover:bg-white/8 transition-colors"
+          :title="t('orbit.trash.title')"
+          :aria-label="t('orbit.trash.title')"
+        >
+          <TrashIcon class="w-5 h-5" />
+        </button>
+
+        <button
           @click="openSettings"
           class="group hidden sm:inline-flex cursor-pointer p-2 rounded-xl text-slate-400 dark:text-slate-500 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-black/5 dark:hover:bg-white/8 transition-colors"
           :title="t('orbit.toolbar.settings')"
@@ -678,7 +691,8 @@ async function executeDelete() {
       :message="confirmTarget?.bulk
         ? t('orbit.delete.bulkMsg', { count: confirmTarget.count })
         : (confirmTarget ? t('orbit.delete.fileMsg', { name: confirmTarget.name }) : '')"
-      :confirm-label="t('core.button.delete')"
+      :confirm-label="t('orbit.trash.moveHere')"
+      :cancel-label="t('core.button.cancel')"
       @confirm="executeDelete"
       @cancel="confirmTarget = null"
     />
@@ -725,6 +739,7 @@ async function executeDelete() {
       @save="onSetPasswordForSelection"
       @cancel="settingPasswordForSelection = false"
     />
+    <TrashModal :show="showTrash" @close="showTrash = false" @restored="silentRefresh" />
     <SettingsModal :show="settingsOpen" @close="closeSettings" @queued="silentRefresh" />
     <ContextMenu :show="bgCtxOpen" :x="bgCtxX" :y="bgCtxY" :items="bgCtxItems" @close="bgCtxOpen = false" />
     <ContextMenu :show="selCtxOpen" :x="selCtxX" :y="selCtxY" :items="selCtxItems" @close="selCtxOpen = false" />

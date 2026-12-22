@@ -1,4 +1,5 @@
 import mongoose from 'mongoose'
+import { trashable } from '../utils/trashable.js'
 
 const folderSchema = new mongoose.Schema({
   profileId: { type: mongoose.Schema.Types.ObjectId, ref: 'Profile', index: true },
@@ -13,5 +14,6 @@ const folderSchema = new mongoose.Schema({
 
 folderSchema.index({ profileId: 1, parentId: 1 })
 folderSchema.index({ groupId: 1, parentId: 1 })
+folderSchema.plugin(trashable)
 
 export default mongoose.model('OrbitFolder', folderSchema)

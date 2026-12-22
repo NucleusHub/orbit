@@ -9,8 +9,12 @@ import groupsRouter from './routes/groups.js'
 import profilesRouter from './routes/profiles.js'
 import settingsRouter from './routes/settings.js'
 import publicRouter from './routes/public.js'
+import trashRouter from './routes/trash.js'
 import { requireAppEnabled } from './core/server/appAccess.js'
 import { resumePending } from './transcodeQueue.js'
+import { s3, BUCKET } from './routes/files.js'
+import { startPurging } from './trash.js'
+import { loadFileTokenSecret } from './utils/fileTokens.js'
 
 const app = express()
 const PORT = process.env.PORT || 3003
@@ -27,13 +31,16 @@ app.use('/api/orbit/folders', foldersRouter)
 app.use('/api/orbit/groups', groupsRouter)
 app.use('/api/orbit/profiles', profilesRouter)
 app.use('/api/orbit/settings', settingsRouter)
+app.use('/api/orbit/trash', trashRouter)
 
 mongoose
   .connect(process.env.MONGODB_URI)
-  .then(() => {
+  .then(async () => {
     console.log('Connected to MongoDB')
+    await loadFileTokenSecret()
     app.listen(PORT, () => console.log(`Orbit server on port ${PORT}`))
     resumePending()
+    startPurging(s3, BUCKET)
   })
   .catch(err => {
     console.error('MongoDB connection error:', err)

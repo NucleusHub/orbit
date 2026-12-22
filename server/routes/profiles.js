@@ -18,7 +18,7 @@ router.post('/:profileId/teardown', requireAdmin, async (req, res) => {
     const { profileId } = req.params
 
     const scope = { profileId, groupId: null }
-    const files = await File.find(scope).select('objectKey')
+    const files = await File.find(scope).setOptions({ withTrashed: true }).select('objectKey')
 
     await Promise.all(files.map(f =>
       f.objectKey

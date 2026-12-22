@@ -14,7 +14,6 @@ import {
   GetObjectCommand,
   DeleteBucketPolicyCommand,
 } from '@aws-sdk/client-s3'
-import jwt from 'jsonwebtoken'
 import File from '../models/File.js'
 import Folder from '../models/Folder.js'
 import { hashPassword, verifyPassword } from '../utils/password.js'
@@ -26,6 +25,9 @@ import { planVideo } from '../utils/transcode.js'
 import { planImage } from '../utils/image.js'
 import { enqueue, getProgress } from '../transcodeQueue.js'
 import { getObjectFor } from '../utils/s3Stream.js'
+import { fileLock, folderLock, lockedFolderIds } from '../utils/locks.js'
+import { signFileToken, isUnlocked, signShareToken, isShared } from '../utils/fileTokens.js'
+import { trashFile } from '../trash.js'
 
 const router = express.Router()
 router.use(requireAuth)
@@ -55,22 +57,9 @@ export const s3 = new S3Client({
   responseChecksumValidation: 'WHEN_REQUIRED',
 })
 
-const AUTH_SECRET = process.env.JWT_SECRET || 'nucleus-jwt-secret'
-export function signFileToken(id) {
-  return jwt.sign({ fid: String(id) }, AUTH_SECRET, { expiresIn: '6h' })
-}
 export const rawUrl = (id, token) => `/api/orbit/files/${id}/raw${token ? `?t=${token}` : ''}`
 
-export async function resolveLock(file) {
-  if (file.passwordHash) return { hash: file.passwordHash }
-  if (file.folderId) {
-    const folder = await Folder.findById(file.folderId).select('passwordHash').lean()
-    if (folder?.passwordHash) return { hash: folder.passwordHash }
-  }
-  return null
-}
-
-function serializeFile(f, req) {
+function serializeFile(f, req, inLockedFolder = false) {
   const obj = f.toObject ? f.toObject() : { ...f }
   const { passwordHash, ...rest } = obj
   const prog = getProgress(obj._id)
@@ -81,7 +70,7 @@ function serializeFile(f, req) {
     transcodeStatus: obj.transcodeStatus || 'none',
     ...(prog ? { transcodeProgress: prog.percent, transcodeEta: prog.eta } : {}),
   }
-  if (passwordHash) return { ...base, protected: true }
+  if (passwordHash || inLockedFolder) return { ...base, protected: true }
   return { ...base, url: rawUrl(obj._id) }
 }
 
@@ -135,6 +124,8 @@ router.get('/', async (req, res) => {
     if (fid) {
       const parent = await Folder.findById(fid)
       if (!canView(parent, pid, req.gset)) return res.status(404).json({ error: 'Not found' })
+      const lock = await folderLock(parent)
+      if (lock && !verifyPassword(req.headers['x-folder-password'] || '', lock)) return res.status(401).json({ locked: true })
       scope = childScope(parent, pid)
     }
     const query = { folderId: fid, ...scope }
@@ -152,9 +143,10 @@ router.get('/recent', async (req, res) => {
     const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 8, 1), 50)
     const [files, folders] = await Promise.all([
       File.find({ profileId: pid, groupId: null }).sort({ createdAt: -1 }).limit(limit),
-      Folder.find({ profileId: pid, groupId: null }).select('name parentId'),
+      Folder.find({ profileId: pid, groupId: null }).select('name parentId passwordHash').lean(),
     ])
     const byId = new Map(folders.map(f => [String(f._id), f]))
+    const locked = lockedFolderIds(folders)
     const pathOf = (fid) => {
       const parts = []
       let cur = fid ? byId.get(String(fid)) : null
@@ -166,7 +158,7 @@ router.get('/recent', async (req, res) => {
       return parts
     }
     res.json(files.map(f => ({
-      ...serializeFile(f, req),
+      ...serializeFile(f, req, locked.has(String(f.folderId))),
       folderId: f.folderId ? String(f.folderId) : null,
       path: pathOf(f.folderId),
     })))
@@ -276,12 +268,32 @@ router.post('/convert-all', async (req, res) => {
   }
 })
 
-// No canView gate: the recipient of a shared file must be able to save it.
+// A link for people who can't see the file themselves, handed out by someone who can.
+router.post('/:id/share', async (req, res) => {
+  try {
+    const file = await File.findById(req.params.id)
+    if (!canView(file, req.profile.profileId, req.gset)) return res.status(404).json({ error: 'Not found' })
+    if (await fileLock(file) && !isUnlocked(req.query.t, file._id)) return res.status(403).json({ error: 'Locked' })
+    const share = signShareToken(file._id)
+    res.json({ share, url: `${rawUrl(file._id)}?s=${share}` })
+  } catch (err) {
+    res.status(500).json({ error: err.message })
+  }
+})
+
+// Whether this request may read the file: 200, 403 (needs its password) or 404.
+async function readStatus(file, req) {
+  if (file && isShared(req.query.s, file._id)) return 200
+  if (!canView(file, req.profile.profileId, req.gset)) return 404
+  return !(await fileLock(file)) || isUnlocked(req.query.t, file._id) ? 200 : 403
+}
+
 router.post('/:id/save', async (req, res) => {
   try {
     const pid = req.profile.profileId
     const src = await File.findById(req.params.id)
-    if (!src) return res.status(404).json({ error: 'Not found' })
+    const status = await readStatus(src, req)
+    if (status !== 200) return res.status(status).json({ error: status === 403 ? 'Locked' : 'Not found' })
 
     const ext = path.extname(src.filename) || ''
     const objectKey = `uploads/${pid}/${randomUUID()}${ext}`
@@ -390,9 +402,9 @@ router.post('/:id/unlock', async (req, res) => {
   try {
     const file = await File.findById(req.params.id)
     if (!canView(file, req.profile.profileId, req.gset)) return res.status(404).json({ error: 'Not found' })
-    const lock = await resolveLock(file)
+    const lock = await fileLock(file)
     if (!lock) return res.json({ url: rawUrl(file._id) })
-    if (!verifyPassword(req.body.password || '', lock.hash)) {
+    if (!verifyPassword(req.body.password || '', lock)) {
       return res.status(401).json({ error: 'Wrong password' })
     }
     res.json({ url: rawUrl(file._id, signFileToken(file._id)) })
@@ -404,14 +416,9 @@ router.post('/:id/unlock', async (req, res) => {
 router.get('/:id/raw', async (req, res) => {
   try {
     const file = await File.findById(req.params.id)
-    if (!file || !canView(file, req.profile.profileId, req.gset)) return res.status(404).end()
-
-    const lock = await resolveLock(file)
-    if (lock) {
-      let ok = false
-      try { ok = jwt.verify(String(req.query.t || ''), AUTH_SECRET)?.fid === String(file._id) } catch {}
-      if (!ok) return res.status(403).json({ error: 'Locked' })
-    }
+    const status = await readStatus(file, req)
+    if (status === 404) return res.status(404).end()
+    if (status === 403) return res.status(403).json({ error: 'Locked' })
 
     const range = req.headers.range
     const out = await getObjectFor(s3, new GetObjectCommand({ Bucket: BUCKET, Key: file.objectKey, ...(range ? { Range: range } : {}) }), res)
@@ -435,9 +442,7 @@ router.delete('/:id', async (req, res) => {
   try {
     const file = await loadEditable(req, res)
     if (!file) return
-    // Delete the object before the record so a failed delete stays retryable.
-    await s3.send(new DeleteObjectCommand({ Bucket: BUCKET, Key: file.objectKey }))
-    await File.findByIdAndDelete(file._id)
+    await trashFile(file, req.profile.profileId)
     res.json({ ok: true })
   } catch (err) {
     res.status(500).json({ error: err.message })
