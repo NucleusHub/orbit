@@ -23,11 +23,6 @@
   "nginx": {
     "routes": [
       {
-        "path": "/orbit-uploads",
-        "upstream": "minio:9000",
-        "cors": true
-      },
-      {
         "path": "/orbit",
         "upstream": "orbit-client:5177",
         "websocket": true

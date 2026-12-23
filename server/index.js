@@ -11,10 +11,11 @@ import settingsRouter from './routes/settings.js'
 import publicRouter from './routes/public.js'
 import trashRouter from './routes/trash.js'
 import { requireAppEnabled } from './core/server/appAccess.js'
+import { loadJwtSecret } from './core/server/auth.js'
 import { resumePending } from './transcodeQueue.js'
 import { s3, BUCKET } from './routes/files.js'
 import { startPurging } from './trash.js'
-import { loadFileTokenSecret } from './utils/fileTokens.js'
+import { setTokenSecret } from './utils/fileTokens.js'
 
 const app = express()
 const PORT = process.env.PORT || 3003
@@ -37,7 +38,7 @@ mongoose
   .connect(process.env.MONGODB_URI)
   .then(async () => {
     console.log('Connected to MongoDB')
-    await loadFileTokenSecret()
+    setTokenSecret(await loadJwtSecret(mongoose.connection.db))
     app.listen(PORT, () => console.log(`Orbit server on port ${PORT}`))
     resumePending()
     startPurging(s3, BUCKET)

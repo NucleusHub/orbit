@@ -7,6 +7,7 @@ import File from './models/File.js'
 import { s3, BUCKET, md5Base64 } from './routes/files.js'
 import { planVideo, transcodeToMp4, remuxToMp4 } from './utils/transcode.js'
 import { planImage, convertToJpeg } from './utils/image.js'
+import { convertedName } from './utils/names.js'
 
 const MAX_CONCURRENT = Number(process.env.ORBIT_TRANSCODE_CONCURRENCY) || 1
 const WORK_DIR = '/tmp/orbit-transcode'
@@ -42,9 +43,9 @@ function pump() {
   }
 }
 
-async function markStatus(fileId, status) {
+async function markStatus(fileId, status, match) {
   try {
-    await File.findByIdAndUpdate(fileId, { transcodeStatus: status })
+    await File.findOneAndUpdate({ _id: fileId, ...match }, { transcodeStatus: status })
   } catch (err) {
     console.error('[orbit] failed to set transcodeStatus:', err.message)
   }
@@ -87,7 +88,6 @@ async function processFile(fileId) {
     }
 
     const size = fs.statSync(outPath).size
-    const newName = file.filename.replace(/\.[^.]*$/, '') + outExt
     const keyPrefix = file.groupId ? `uploads/group/${file.groupId}` : `uploads/${file.profileId}`
     const newKey = `${keyPrefix}/${randomUUID()}${outExt}`
     const contentMD5 = await md5Base64(outPath)
@@ -109,7 +109,8 @@ async function processFile(fileId) {
     }
     const oldKey = fresh.objectKey
     fresh.objectKey = newKey
-    fresh.filename = newName
+    // From the fresh record: it may have been renamed while converting.
+    fresh.filename = convertedName(fresh.filename, outExt)
     fresh.mimeType = outMime
     fresh.size = size
     fresh.transcodeStatus = 'done'
@@ -120,7 +121,8 @@ async function processFile(fileId) {
     }
   } catch (err) {
     console.error('[orbit] transcode failed for', fileId, '-', err.message)
-    await markStatus(fileId, 'failed')
+    // During a deploy the other color may have finished it already; then the key is a new one.
+    await markStatus(fileId, 'failed', { objectKey: file.objectKey })
   } finally {
     progress.delete(String(fileId))
     fs.unlink(srcPath, () => {})
@@ -130,6 +132,8 @@ async function processFile(fileId) {
 
 export async function resumePending() {
   try {
+    // Left behind by a job that was killed; nothing is running yet.
+    fs.rmSync(WORK_DIR, { recursive: true, force: true })
     await File.updateMany({ transcodeStatus: 'processing' }, { transcodeStatus: 'pending' })
     const pending = await File.find({ transcodeStatus: 'pending' }).select('_id')
     pending.forEach((f) => enqueue(f._id))

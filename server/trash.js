@@ -12,11 +12,14 @@ const sid = (v) => (v == null ? '' : String(v))
 
 export const expiresAt = (trashedAt) => new Date(new Date(trashedAt).getTime() + TRASH_DAYS * DAY_MS)
 
-async function foldersBelow(folderId) {
+export async function foldersBelow(folderId) {
   const ids = []
+  const seen = new Set([sid(folderId)])
   let level = [folderId]
   while (level.length) {
-    level = (await Folder.find({ parentId: { $in: level } }).select('_id').lean()).map((f) => f._id)
+    const found = await Folder.find({ parentId: { $in: level } }).select('_id').lean()
+    // Two moves racing each other can leave a loop.
+    level = found.map((f) => f._id).filter((id) => !seen.has(sid(id)) && seen.add(sid(id)))
     ids.push(...level)
   }
   return ids
