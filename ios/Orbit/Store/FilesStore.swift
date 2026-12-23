@@ -16,6 +16,7 @@ final class FilesStore {
         return l
     }
     private(set) var settings: OrbitSettings?
+    private(set) var trash: Trash?
     private(set) var lastSynced: Date?
     private(set) var syncing = false
     var syncError: String?
@@ -59,7 +60,7 @@ final class FilesStore {
             fromVault = true
         }
         do {
-            let listing = try await service.browse(folderID, password: folderID.flatMap { folderPasswords[$0] })
+            let listing = try await service.browse(folderID, password: password(for: folderID))
             learn(listing, in: folderID)
             listings[Self.key(folderID)] = listing
         } catch OrbitError.folderLocked {
@@ -73,6 +74,17 @@ final class FilesStore {
             }
             throw OrbitError.folderLocked
         }
+    }
+
+    /// The password for a folder: its own, or the nearest known one above it, since a folder's password covers what's inside.
+    private func password(for folderID: String?) -> String? {
+        var at = folderID
+        var seen: Set<String> = []
+        while let id = at, seen.insert(id).inserted {
+            if let known = folderPasswords[id] ?? (canUseVault(folderID: id) ? vault.password(for: id) : nil) { return known }
+            at = parents[id] ?? nil
+        }
+        return nil
     }
 
     /// The folder a file lives in, fetched again (a search hit's conversion progress).
@@ -238,6 +250,7 @@ final class FilesStore {
         rawSearch = nil
         lastQuery = nil
         settings = nil
+        trash = nil
         lastSynced = nil
         unlockedURLs = [:]
         forbidden = []
@@ -390,6 +403,45 @@ final class FilesStore {
         }
     }
 
+    // MARK: Trash
+
+    func loadTrash() async throws {
+        // A locked item keeps its lock in the Trash.
+        try await requireLocks()
+        trash = try await service.trash()
+    }
+
+    func restore(_ item: TrashItem) async throws {
+        let folderID = try await service.restore(item)
+        trash?.items.removeAll { $0.id == item.id }
+        if listing(folderID) != nil { await refresh(folderID) }
+    }
+
+    func deleteForever(_ item: TrashItem) async throws {
+        do { try await service.deleteForever(item) } catch {
+            try? await loadTrash()
+            throw error
+        }
+        trash?.items.removeAll { $0.id == item.id }
+        await dropLocks([item])
+    }
+
+    func emptyTrash() async throws {
+        let before = trash?.items ?? []
+        do { try await service.emptyTrash() } catch {
+            try? await loadTrash()
+            throw error
+        }
+        try await loadTrash()
+        let kept = Set(trash?.items.map(\.id) ?? [])
+        await dropLocks(before.filter { !kept.contains($0.id) })
+    }
+
+    /// Something gone for good leaves its Face ID lock behind, which would only grow the map.
+    private func dropLocks(_ items: [TrashItem]) async {
+        for item in items where faceIDLock(for: item.id) != nil { try? await setFaceIDLock(item.ref, strict: nil) }
+    }
+
     // MARK: Changes
 
     /// Runs a change, then reloads the folders it touched (and the search, if one is showing).
@@ -492,8 +544,6 @@ final class FilesStore {
         for item in items {
             unlockedURLs[item.rawID] = nil
             listings[item.rawID] = nil
-            // A deleted item's lock would only grow the map.
-            if faceIDLock(for: item.rawID) != nil { try? await setFaceIDLock(item, strict: nil) }
         }
     }
 

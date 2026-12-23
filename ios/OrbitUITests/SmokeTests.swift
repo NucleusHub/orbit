@@ -64,6 +64,51 @@ final class SmokeTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Receipts"].waitForExistence(timeout: 5))
     }
 
+    private func deleteMusic() {
+        app.buttons["More"].tap()
+        app.buttons["Select"].tap()
+        app.staticTexts["Music"].firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["1 selected"].waitForExistence(timeout: 3))
+        app.buttons["Delete"].firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["You can put it back from the Trash. Everything inside goes too."].waitForExistence(timeout: 3))
+        // The dialog's button is on top of the bar's.
+        app.buttons.matching(identifier: "Delete").allElementsBoundByIndex.last { $0.isHittable }?.tap()
+        XCTAssertTrue(app.staticTexts["Music"].firstMatch.waitForNonExistence(timeout: 5))
+    }
+
+    func testDeletePutBackAndDeleteForever() {
+        let music = app.staticTexts["Music"].firstMatch
+        XCTAssertTrue(music.waitForExistence(timeout: 8))
+        deleteMusic()
+
+        app.buttons["More"].tap()
+        app.buttons["Trash"].tap()
+        let menu = app.buttons["Actions for Music"].firstMatch
+        XCTAssertTrue(menu.waitForExistence(timeout: 5))
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "trash"
+        shot.lifetime = .keepAlways
+        add(shot)
+        menu.tap()
+        app.buttons["Put back"].tap()
+        XCTAssertTrue(app.staticTexts["The Trash is empty"].waitForExistence(timeout: 5))
+
+        // Swiping back from the edge works here as everywhere.
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.5))
+            .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)))
+        XCTAssertTrue(music.waitForExistence(timeout: 5))
+
+        deleteMusic()
+        app.buttons["More"].tap()
+        app.buttons["Trash"].tap()
+        XCTAssertTrue(menu.waitForExistence(timeout: 5))
+        menu.tap()
+        app.buttons["Delete forever"].firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["This can't be undone."].waitForExistence(timeout: 3))
+        app.buttons["Delete forever"].firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["The Trash is empty"].waitForExistence(timeout: 5))
+    }
+
     func testSettingsHasSyncNow() {
         app.buttons["Settings"].firstMatch.tap()
         let sync = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Sync now'")).firstMatch

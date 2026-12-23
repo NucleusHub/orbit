@@ -154,12 +154,21 @@ final class FaceIDLockTests: XCTestCase {
         XCTAssertNotNil(store.listing(nil))
     }
 
-    func testDeletingAnItemDropsItsLock() async throws {
+    func testLockSurvivesTheTrashUntilDeletedForever() async throws {
         let (store, _, _) = try await setup()
         let music = try await folder(store, "Music")
         try await store.setFaceIDLock(.folder(music), strict: false)
         _ = await store.passFaceID(for: .folder(music))
         try await store.delete([.folder(music)], from: nil)
+        store.relockFaceID()
+        try await store.loadTrash()
+        let item = store.trash!.items[0]
+        XCTAssertTrue(store.isFaceIDLocked(item.ref), "still locked in the Trash")
+        try await store.restore(item)
+        XCTAssertTrue(store.isFaceIDLocked(folderID: music.id), "and after coming back")
+        try await store.delete([.folder(music)], from: nil)
+        try await store.loadTrash()
+        try await store.deleteForever(store.trash!.items[0])
         XCTAssertNil(store.faceIDLock(for: music.id))
     }
 

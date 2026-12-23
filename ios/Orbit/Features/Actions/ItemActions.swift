@@ -153,7 +153,7 @@ struct ItemActions {
         gatedAll(items) {
             Task {
                 let title = items.count == 1 ? String(localized: "Delete “\(items[0].name)”?") : String(localized: "Delete \(items.count) items?")
-                var message = String(localized: "This can't be undone.")
+                var message = items.count == 1 ? String(localized: "You can put it back from the Trash.") : String(localized: "You can put them back from the Trash.")
                 if items.contains(where: \.isFolder) { message += " " + String(localized: "Everything inside goes too.") }
                 guard await navigator.confirm(title: title, message: message, actions: [String(localized: "Delete")], destructive: true) == 0 else { return }
                 do {

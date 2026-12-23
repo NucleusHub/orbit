@@ -13,9 +13,17 @@ final class SampleFiles: FilesService, @unchecked Sendable {
         var password: String?
     }
 
+    /// A deleted item with everything that went along with it.
+    private struct Trashed {
+        var entry: TrashItem
+        var folders: [String: Folder] = [:]
+        var items: [String: Item] = [:]
+    }
+
     private let lock = NSLock()
     private var folders: [String: Folder] = [:]
     private var items: [String: Item] = [:]
+    private var trashed: [String: Trashed] = [:]
     private var current = OrbitSettings(transcodeVideos: true, convertImages: true)
     /// Makes `settings()` fail, to test that locks fail closed.
     var failSettings = false
@@ -34,8 +42,8 @@ final class SampleFiles: FilesService, @unchecked Sendable {
         return try lock.withLock {
             var crumbs: [Breadcrumb] = []
             if let folderID {
-                guard let f = folders[folderID] else { throw OrbitError.notFound }
-                if let pw = f.password, pw != password { throw OrbitError.folderLocked }
+                guard folders[folderID] != nil else { throw OrbitError.notFound }
+                if let pw = folderLock(folderID), pw != password { throw OrbitError.folderLocked }
                 var at: String? = folderID
                 while let id = at, let node = folders[id] {
                     crumbs.insert(Breadcrumb(id: id, name: node.folder.name), at: 0)
@@ -43,7 +51,7 @@ final class SampleFiles: FilesService, @unchecked Sendable {
                 }
             }
             advanceTranscodes()
-            let unlocked = folderID.flatMap { folders[$0]?.password } != nil
+            let unlocked = folderLock(folderID) != nil
             let subfolders = folders.values.filter { $0.folder.parentId == folderID }.map(serialize)
                 .sorted { ($0.isGroupRoot ? 0 : 1, $0.name.lowercased()) < ($1.isGroupRoot ? 0 : 1, $1.name.lowercased()) }
             let files = items.values.filter { $0.file.folderId == folderID }.map { serialize($0, token: unlocked) }
@@ -57,7 +65,7 @@ final class SampleFiles: FilesService, @unchecked Sendable {
         return lock.withLock {
             let q = query.lowercased()
             let fs = folders.values.filter { $0.folder.name.lowercased().contains(q) }.map(serialize).sorted { $0.name < $1.name }
-            let files = items.values.filter { $0.file.filename.lowercased().contains(q) }.map { serialize($0, token: false) }
+            let files = items.values.filter { $0.file.filename.lowercased().contains(q) }.map { serialize($0, token: false, closed: folderLock($0.file.folderId) != nil) }
                 .sorted { $0.createdAt > $1.createdAt }
             return Listing(folders: fs, files: files)
         }
@@ -131,8 +139,11 @@ final class SampleFiles: FilesService, @unchecked Sendable {
                 grew = next.count > doomed.count
                 doomed = next
             }
+            let name = folders[id]!.folder.name
+            let inside = items.filter { $0.value.file.folderId.map(doomed.contains) ?? false }
+            trashed[id] = Trashed(entry: entry(id, .folder, name, files: Array(inside.values)), folders: folders.filter { doomed.contains($0.key) }, items: inside)
             doomed.forEach { folders[$0] = nil }
-            items = items.filter { !($0.value.file.folderId.map(doomed.contains) ?? false) }
+            inside.keys.forEach { items[$0] = nil }
         }
     }
 
@@ -177,9 +188,39 @@ final class SampleFiles: FilesService, @unchecked Sendable {
     func deleteFile(_ id: String) async throws {
         try await pause()
         try lock.withLock {
-            guard items[id]?.file.canEdit == true else { throw OrbitError.notFound }
+            guard let item = items[id], item.file.canEdit else { throw OrbitError.notFound }
+            trashed[id] = Trashed(entry: entry(id, .file, item.file.filename, files: [item]), items: [id: item])
             items[id] = nil
         }
+    }
+
+    func trash() async throws -> Trash {
+        try await pause()
+        return lock.withLock { Trash(days: Self.trashDays, items: trashed.values.map(\.entry).sorted { $0.trashedAt > $1.trashedAt }) }
+    }
+
+    func restore(_ item: TrashItem) async throws -> String? {
+        try await pause()
+        return try lock.withLock {
+            guard var back = trashed.removeValue(forKey: item.id) else { throw OrbitError.notFound }
+            let parent = item.type == .file ? back.items[item.id]?.file.folderId : back.folders[item.id]?.folder.parentId
+            // Its folder is gone too: back to the top.
+            let target = parent.flatMap { folders[$0] == nil ? nil : $0 }
+            if item.type == .file { back.items[item.id]?.file.folderId = target } else { back.folders[item.id]?.folder.parentId = target }
+            folders.merge(back.folders) { $1 }
+            items.merge(back.items) { $1 }
+            return target
+        }
+    }
+
+    func deleteForever(_ item: TrashItem) async throws {
+        try await pause()
+        try lock.withLock { if trashed.removeValue(forKey: item.id) == nil { throw OrbitError.notFound } }
+    }
+
+    func emptyTrash() async throws {
+        try await pause()
+        lock.withLock { trashed = [:] }
     }
 
     func settings() async throws -> OrbitSettings {
@@ -265,10 +306,26 @@ final class SampleFiles: FilesService, @unchecked Sendable {
         }
     }
 
-    /// `resolveLock`: the file's own password, else its immediate folder's.
-    private func lockPassword(_ item: Item) -> String? {
-        item.password ?? item.file.folderId.flatMap { folders[$0]?.password }
+    private static let trashDays = 30
+
+    private func entry(_ id: String, _ type: TrashItem.Kind, _ name: String, files: [Item]) -> TrashItem {
+        TrashItem(id: id, type: type, name: name, mimeType: type == .file ? files.first?.file.mimeType : nil,
+                  size: files.reduce(0) { $0 + $1.file.size }, files: files.count, trashedAt: Date(),
+                  expiresAt: Date().addingTimeInterval(Double(Self.trashDays) * 86400))
     }
+
+    /// `folderLock`: a folder's own password, else the nearest one above it.
+    private func folderLock(_ folderID: String?) -> String? {
+        var at = folderID
+        while let id = at, let node = folders[id] {
+            if let password = node.password { return password }
+            at = node.folder.parentId
+        }
+        return nil
+    }
+
+    /// `fileLock`: the file's own password, else its folder's.
+    private func lockPassword(_ item: Item) -> String? { item.password ?? folderLock(item.file.folderId) }
 
     private func rawURL(_ id: String, token: Bool) -> String { "/api/orbit/files/\(id)/raw" + (token ? "?t=sample" : "") }
 
@@ -278,10 +335,11 @@ final class SampleFiles: FilesService, @unchecked Sendable {
         return out
     }
 
-    private func serialize(_ item: Item, token: Bool) -> OrbitFile {
+    /// `closed`: found by searching, inside a folder whose password wasn't given.
+    private func serialize(_ item: Item, token: Bool, closed: Bool = false) -> OrbitFile {
         var out = item.file
-        out.protected = item.password != nil
-        out.url = item.password != nil ? nil : rawURL(out.id, token: token && lockPassword(item) != nil)
+        out.protected = item.password != nil || closed
+        out.url = out.protected ? nil : rawURL(out.id, token: token && lockPassword(item) != nil)
         return out
     }
 

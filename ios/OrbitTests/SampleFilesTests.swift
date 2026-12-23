@@ -43,9 +43,9 @@ final class SampleFilesTests: XCTestCase {
     func testSearchHitInProtectedFolderIsForbiddenRaw() async throws {
         let s = SampleFiles()
         let hit = try await s.search("contract").files.first!
-        XCTAssertNotNil(hit.url)
+        XCTAssertTrue(hit.isLocked)
         do {
-            _ = try await s.data(at: hit.url!)
+            _ = try await s.data(at: "/api/orbit/files/\(hit.id)/raw")
             XCTFail("read a locked file")
         } catch {
             XCTAssertEqual(error as? OrbitError, .forbidden)

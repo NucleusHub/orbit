@@ -154,6 +154,8 @@ struct FolderPage: View {
                 .disabled(listing?.isEmpty ?? true)
             Button { Task { await load() } } label: { Label("Refresh", systemImage: "arrow.clockwise") }
                 .disabled(faceLocked)
+            Divider()
+            Button { navigator.open(.trash) } label: { Label("Trash", systemImage: "trash") }
         } label: {
             GlassCircleLabel("ellipsis")
         }

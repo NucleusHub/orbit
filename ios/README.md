@@ -27,10 +27,12 @@ This branch (`ios`) holds only the iPhone app. The web client and the server liv
 - **Organize**
   - New folder, rename, move (a folder tree that won't offer a folder's own subfolders), and delete.
   - Select several items to move them, set a password on all of them, or delete them.
+- **Trash**: deleted items stay on the server for 30 days; put them back or delete them for good.
 - **Passwords**
   - Lock a folder or a single file.
   - A protected folder asks for its password when opened. Changing a protected item asks for its password
     first.
+  - A folder's password covers the folders inside it, so it's asked for once.
   - Passwords are remembered until the app quits, as the web app does with sessionStorage.
 - **Face ID locks** (iOS only)
   - Lock any folder or file with Face ID from its menu.

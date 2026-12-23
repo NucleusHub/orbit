@@ -74,6 +74,18 @@ final class OrbitClient: FilesService, @unchecked Sendable {
 
     func deleteFile(_ id: String) async throws { _ = try await call("DELETE", "files/\(id)") }
 
+    // MARK: Trash
+
+    func trash() async throws -> Trash { try decode(try await call("GET", "trash")) }
+
+    func restore(_ item: TrashItem) async throws -> String? {
+        NucleusID.object(try await call("POST", "trash/\(item.type.rawValue)/\(item.id)/restore"))["folderId"] as? String
+    }
+
+    func deleteForever(_ item: TrashItem) async throws { _ = try await call("DELETE", "trash/\(item.type.rawValue)/\(item.id)") }
+
+    func emptyTrash() async throws { _ = try await call("DELETE", "trash") }
+
     func settings() async throws -> OrbitSettings { try decode(try await call("GET", "settings")) }
 
     func saveSettings(_ settings: OrbitSettings) async throws -> OrbitSettings {

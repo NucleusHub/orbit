@@ -12,6 +12,7 @@ protocol FilesService: AnyObject, Sendable {
     func setFolderPassword(_ id: String, _ password: String?) async throws -> OrbitFolder
     /// Throws `.wrongPassword` on a mismatch.
     func verifyFolder(_ id: String, password: String) async throws
+    /// Deleting moves things to the Trash.
     func deleteFolder(_ id: String) async throws
     func renameFile(_ id: String, to name: String) async throws -> OrbitFile
     func moveFile(_ id: String, to folderID: String?) async throws
@@ -21,6 +22,11 @@ protocol FilesService: AnyObject, Sendable {
     func transcode(_ id: String) async throws -> OrbitFile
     func convertAll() async throws -> Int
     func deleteFile(_ id: String) async throws
+    func trash() async throws -> Trash
+    /// Returns the folder it went back to, nil for the root.
+    func restore(_ item: TrashItem) async throws -> String?
+    func deleteForever(_ item: TrashItem) async throws
+    func emptyTrash() async throws
     func settings() async throws -> OrbitSettings
     func saveSettings(_ settings: OrbitSettings) async throws -> OrbitSettings
     /// Sets (or with nil removes) one item's Face ID lock.

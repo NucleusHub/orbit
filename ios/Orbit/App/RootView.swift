@@ -25,6 +25,7 @@ struct RootView: View {
                 switch route {
                 case .folder(let id, let name): FolderPage(folderID: id, name: name)
                 case .search: SearchPage()
+                case .trash: TrashPage()
                 case .settings: SettingsView()
                 case .profile: ProfileView()
                 }
@@ -258,6 +259,7 @@ enum DebugLaunch {
         case "settings": navigator.path = [.settings]
         case "profile": navigator.path = [.settings, .profile]
         case "search": navigator.path = [.search]
+        case "trash": navigator.path = [.trash]
         case "welcome": navigator.sheet = .welcome
         case "signin": navigator.sheet = .signIn(nil)
         case "report": navigator.sheet = .report

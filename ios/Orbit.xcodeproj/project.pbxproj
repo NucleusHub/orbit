@@ -47,13 +47,16 @@
 		7F7FD7B6945125C065793881 /* ServerSignInSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = E6CB28E5C9B20C430615139D /* ServerSignInSheet.swift */; };
 		8524F240CE775710FDC73716 /* ItemViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = A676F76DD4E52F2CEC0EA1FB /* ItemViews.swift */; };
 		873A3B554C2E9B9F43ACDAE0 /* NucleusUI in Frameworks */ = {isa = PBXBuildFile; productRef = 37564008E60C81F6BB371F77 /* NucleusUI */; };
+		8A44C7C4B9312CECF75C8872 /* TrashTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2EFC0322B85CFCFE45DE9F20 /* TrashTests.swift */; };
 		8AB6EB56E82F81A7995D0DFD /* Formatting.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5F140E441306956CBBDED96 /* Formatting.swift */; };
 		8D0FEA7992753CA6813E9EC1 /* SmokeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF67F83B071EB017C79B842B /* SmokeTests.swift */; };
 		93A66E0061972F0EEF477CF2 /* ReportSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB4965E42EA08ACD909520D9 /* ReportSheet.swift */; };
 		93A98077F51F4F612D15CE5D /* MultipartTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 839FC75EF9B185B0D16DD961 /* MultipartTests.swift */; };
+		96F5FB483CA9B9807C57E4B2 /* Trash.swift in Sources */ = {isa = PBXBuildFile; fileRef = A131E40C69201AD49A99A92B /* Trash.swift */; };
 		97B80222CA0FF76B647AA946 /* OrbitFile.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0FA63AB748613F7FAA02B009 /* OrbitFile.swift */; };
 		981E08E0A97AE487019B2457 /* Preferences.swift in Sources */ = {isa = PBXBuildFile; fileRef = F19EC0BECC98625E03BC874C /* Preferences.swift */; };
 		9A1513839F239CC17D30FCDA /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 9338D0C672E5220440A4B85F /* PrivacyInfo.xcprivacy */; };
+		9C82E034E94251B3919C3231 /* TrashPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = E6C71C5D74FDE4108D980DB0 /* TrashPage.swift */; };
 		A0D7117A735BC1283DA7A7DB /* ActiveServer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7BB263CEDF1039BD598707CF /* ActiveServer.swift */; };
 		A174D58DFF44D89A59F02982 /* NucleusDiscoveryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1EE7B4958D044BBFE36E3E6F /* NucleusDiscoveryTests.swift */; };
 		A2A4B5628D5C4A4A2FC75D7E /* ItemsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 33986B6E65EF5ADD23DF969C /* ItemsView.swift */; };
@@ -113,6 +116,7 @@
 		1EE7B4958D044BBFE36E3E6F /* NucleusDiscoveryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NucleusDiscoveryTests.swift; sourceTree = "<group>"; };
 		25FD26F812249326628C50D3 /* SearchPage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SearchPage.swift; sourceTree = "<group>"; };
 		2844648BC5E98293FDAD9D36 /* FilesStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FilesStore.swift; sourceTree = "<group>"; };
+		2EFC0322B85CFCFE45DE9F20 /* TrashTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TrashTests.swift; sourceTree = "<group>"; };
 		31C611FAAC4421A1F7B7D35D /* DragPayload.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DragPayload.swift; sourceTree = "<group>"; };
 		33986B6E65EF5ADD23DF969C /* ItemsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ItemsView.swift; sourceTree = "<group>"; };
 		34AE42287761F273F4E4E132 /* OrbitClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OrbitClient.swift; sourceTree = "<group>"; };
@@ -150,6 +154,7 @@
 		9BCA04A206571F606B4FC127 /* QRLogin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QRLogin.swift; sourceTree = "<group>"; };
 		9C74F6E008A93471B2A97057 /* NucleusDiscovery.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NucleusDiscovery.swift; sourceTree = "<group>"; };
 		9FEF45BFFE010BCA9A5D3000 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		A131E40C69201AD49A99A92B /* Trash.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Trash.swift; sourceTree = "<group>"; };
 		A20EB8B784C6E93C4D67FB00 /* FileKind.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FileKind.swift; sourceTree = "<group>"; };
 		A676F76DD4E52F2CEC0EA1FB /* ItemViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ItemViews.swift; sourceTree = "<group>"; };
 		A6A0E0FDC4AEFA8AD2F9FEC4 /* MenuRow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MenuRow.swift; sourceTree = "<group>"; };
@@ -170,6 +175,7 @@
 		E179DB5013CED3CCBAA6B51F /* SectionTitle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SectionTitle.swift; sourceTree = "<group>"; };
 		E4754D4147AA09B03B9DFE45 /* MoveTree.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MoveTree.swift; sourceTree = "<group>"; };
 		E691E1A576C579A627A7BDDF /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
+		E6C71C5D74FDE4108D980DB0 /* TrashPage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TrashPage.swift; sourceTree = "<group>"; };
 		E6CB28E5C9B20C430615139D /* ServerSignInSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ServerSignInSheet.swift; sourceTree = "<group>"; };
 		EB9DF4213B103F278C5A03F6 /* QRScannerSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QRScannerSheet.swift; sourceTree = "<group>"; };
 		EFC9AB89CBB553A4DA1A6430 /* UploadPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UploadPanel.swift; sourceTree = "<group>"; };
@@ -239,6 +245,7 @@
 				AD2CC36756D7E31A7E65844D /* ItemRef.swift */,
 				0FA63AB748613F7FAA02B009 /* OrbitFile.swift */,
 				FA1F0A3AA2FC603D73F0DC6A /* OrbitFolder.swift */,
+				A131E40C69201AD49A99A92B /* Trash.swift */,
 			);
 			path = Model;
 			sourceTree = "<group>";
@@ -266,6 +273,7 @@
 				FA8279DE4C9059B5D53F7E63 /* Report */,
 				9E98B6AF4D9BA38930E5DF47 /* Search */,
 				73159C9A49C455E91C904B90 /* Settings */,
+				D5991EEE0E14905E7ADEBC21 /* Trash */,
 				97F9625F34D49FD8A7ADB706 /* Upload */,
 				9F6F7DBEDFF01C0A6B1A0AD3 /* Welcome */,
 			);
@@ -353,6 +361,7 @@
 				0FFC31835003273957163479 /* QRLoginTests.swift */,
 				199E3A39A834AF5A33EB7C25 /* SampleFilesTests.swift */,
 				4AB63E3A2F8055A170B45534 /* SampleVideoTests.swift */,
+				2EFC0322B85CFCFE45DE9F20 /* TrashTests.swift */,
 				775F5A2ACB36637796969986 /* UploadTests.swift */,
 			);
 			path = OrbitTests;
@@ -399,6 +408,14 @@
 				886B8ACCA73DFCCE1034BB0A /* RootView.swift */,
 			);
 			path = App;
+			sourceTree = "<group>";
+		};
+		D5991EEE0E14905E7ADEBC21 /* Trash */ = {
+			isa = PBXGroup;
+			children = (
+				E6C71C5D74FDE4108D980DB0 /* TrashPage.swift */,
+			);
+			path = Trash;
 			sourceTree = "<group>";
 		};
 		D815CFAF7DC21058B9875359 /* Services */ = {
@@ -619,6 +636,8 @@
 				D3484F620517329BBE745814 /* Sheets.swift in Sources */,
 				4180E93A239D9DE7A4CEE669 /* ThumbnailCache.swift in Sources */,
 				65958570EB661E4F032EB3B4 /* ToastView.swift in Sources */,
+				96F5FB483CA9B9807C57E4B2 /* Trash.swift in Sources */,
+				9C82E034E94251B3919C3231 /* TrashPage.swift in Sources */,
 				1AE43495330EF79CF4EE5F80 /* UploadPanel.swift in Sources */,
 				3760B6D6DDDE22735C7EE9E3 /* UploadQueue.swift in Sources */,
 				594E033F7A6D9E718E1096E2 /* WelcomeView.swift in Sources */,
@@ -643,6 +662,7 @@
 				FB5232722F5F1F6711D42C1E /* QRLoginTests.swift in Sources */,
 				C38E6CC3F9D36B6E8A4F7B6D /* SampleFilesTests.swift in Sources */,
 				3C77C0AF44BA09D5DD65102C /* SampleVideoTests.swift in Sources */,
+				8A44C7C4B9312CECF75C8872 /* TrashTests.swift in Sources */,
 				A5FAC0A9D718CCDC65513DBC /* UploadTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

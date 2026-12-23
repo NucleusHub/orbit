@@ -4,6 +4,7 @@ import Observation
 enum Route: Hashable {
     case folder(id: String, name: String)
     case search
+    case trash
     case settings
     case profile
 }

@@ -33,10 +33,13 @@ final class FilesStoreTests: XCTestCase {
     }
 
     func testForbiddenRawFallsBackToUnlock() async throws {
-        let store = FilesStore(service: SampleFiles())
-        try await store.search("contract")
-        let hit = store.searchResults!.files.first!
+        let service = SampleFiles()
+        let store = FilesStore(service: service)
+        try await store.load(nil)
+        let hit = store.listing(nil)!.files.first { $0.filename == "Notes.md" }!
         XCTAssertNotNil(store.resolvedURL(for: hit))
+        // Locked from another device after this one listed it.
+        _ = try await service.setFilePassword(hit.id, "orbit")
         do {
             _ = try await store.data(for: hit)
             XCTFail("read a locked file")
