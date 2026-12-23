@@ -10,6 +10,7 @@ import SearchBar from '../components/SearchBar.vue'
 import UploadZone from '../components/UploadZone.vue'
 import UploadProgress from '../components/UploadProgress.vue'
 import CreateFolderModal from '../components/CreateFolderModal.vue'
+import NewTextFileModal from '../components/NewTextFileModal.vue'
 import FilePreviewModal from '../components/FilePreviewModal.vue'
 import PasswordPromptModal from '../components/PasswordPromptModal.vue'
 import SetPasswordModal from '../components/SetPasswordModal.vue'
@@ -41,6 +42,9 @@ watch(viewMode, v => localStorage.setItem('orbit:viewMode', v))
 const search = ref('')
 const dragOver = ref(false)
 const showCreateFolder = ref(false)
+const showNewText = ref(false)
+const previewSaving = ref(false)
+const previewSaveError = ref(null)
 const confirmTarget = ref(null)
 const previewFile = ref(null)
 const fileInput = ref(null)
@@ -97,6 +101,8 @@ function onSelectionAction(key) {
   else if (key === 'delete') promptDeleteSelection()
 }
 
+const NEW_TEXT_ICON = 'M19.5 14.25v-2.625a3.375 3.375 0 0 0-3.375-3.375h-1.5A1.125 1.125 0 0 1 13.5 7.125v-1.5a3.375 3.375 0 0 0-3.375-3.375H8.25m0 12.75h7.5m-7.5 3H12M10.5 2.25H5.625c-.621 0-1.125.504-1.125 1.125v17.25c0 .621.504 1.125 1.125 1.125h12.75c.621 0 1.125-.504 1.125-1.125V11.25a9 9 0 0 0-9-9z'
+
 const TOOLBAR_ICONS = {
   grid: 'M3.75 6A2.25 2.25 0 0 1 6 3.75h2.25A2.25 2.25 0 0 1 10.5 6v2.25a2.25 2.25 0 0 1-2.25 2.25H6a2.25 2.25 0 0 1-2.25-2.25V6zM3.75 15.75A2.25 2.25 0 0 1 6 13.5h2.25a2.25 2.25 0 0 1 2.25 2.25V18a2.25 2.25 0 0 1-2.25 2.25H6A2.25 2.25 0 0 1 3.75 18v-2.25zM13.5 6a2.25 2.25 0 0 1 2.25-2.25H18A2.25 2.25 0 0 1 20.25 6v2.25A2.25 2.25 0 0 1 18 10.5h-2.25a2.25 2.25 0 0 1-2.25-2.25V6zM13.5 15.75a2.25 2.25 0 0 1 2.25-2.25H18a2.25 2.25 0 0 1 2.25 2.25V18A2.25 2.25 0 0 1 18 20.25h-2.25A2.25 2.25 0 0 1 13.5 18v-2.25z',
   list: 'M8.25 6.75h12M8.25 12h12m-12 5.25h12M3.75 6.75h.007v.008H3.75V6.75zm.375 0a.375.375 0 1 1-.75 0 .375.375 0 0 1 .75 0zM3.75 12h.007v.008H3.75V12zm.375 0a.375.375 0 1 1-.75 0 .375.375 0 0 1 .75 0zm-.375 5.25h.007v.008H3.75v-.008zm.375 0a.375.375 0 1 1-.75 0 .375.375 0 0 1 .75 0z',
@@ -133,6 +139,7 @@ async function handleMoveSelection(targetFolderId) {
     ))
     clearSelection()
     browse(currentFolderId.value)
+    refreshSearch()
   } catch (e) {
     console.error('Bulk move failed:', e)
   } finally {
@@ -150,6 +157,7 @@ async function onSetPasswordForSelection(password) {
     selection.value.filter(s => s.type === 'file').forEach(s => sessionStorage.removeItem(`orbit:url:file:${s.item._id}`))
     clearSelection()
     browse(currentFolderId.value)
+    refreshSearch()
   } catch (e) {
     console.error('Bulk set password failed:', e)
   } finally {
@@ -169,6 +177,11 @@ const bgCtxItems = computed(() => [
     label: t('orbit.menu.newFolder'),
     icon: 'M12 10.5v6m3-3H9m4.06-7.19-2.12-2.12a1.5 1.5 0 0 0-1.061-.44H4.5A2.25 2.25 0 0 0 2.25 6v12a2.25 2.25 0 0 0 2.25 2.25h15A2.25 2.25 0 0 0 21.75 18V9a2.25 2.25 0 0 0-2.25-2.25h-5.379a1.5 1.5 0 0 1-1.06-.44z',
     action: () => { showCreateFolder.value = true },
+  },
+  {
+    label: t('orbit.menu.newTextFile'),
+    icon: NEW_TEXT_ICON,
+    action: () => { showNewText.value = true },
   },
   {
     label: t('orbit.menu.uploadFiles'),
@@ -206,7 +219,7 @@ function onBgContextMenu(e) {
 const {
   folders, files, breadcrumbs, loading, error, currentFolderId, lockedFolderId,
   browse, silentRefresh, unlockFolder, cancelFolderUnlock, unlockFileInList, updateItem,
-  createFolder, renameFolder, deleteFolder, renameFile, deleteFile,
+  createFolder, renameFolder, deleteFolder, renameFile, deleteFile, saveText,
 } = useFiles()
 
 async function onTranscode(file) {
@@ -248,13 +261,16 @@ watch(files, (list) => {
   }
 })
 
+const unlockError = (e) => e.status === 401 ? t('orbit.error.wrongPassword') : t('orbit.error.verificationFailed')
+
 const folderPwdError = ref(null)
+watch(lockedFolderId, () => { folderPwdError.value = null })
 async function onFolderUnlock(password) {
   folderPwdError.value = null
   try {
-    unlockFolder(lockedFolderId.value, password)
-  } catch {
-    folderPwdError.value = t('orbit.error.wrongPassword')
+    await unlockFolder(lockedFolderId.value, { password })
+  } catch (e) {
+    folderPwdError.value = unlockError(e)
   }
 }
 
@@ -263,11 +279,13 @@ const filePwdError = ref(null)
 async function onFileUnlock(password) {
   filePwdError.value = null
   try {
-    const { url } = await api.unlockFile(unlockingFile.value._id, password)
+    const { url } = await api.unlockFile(unlockingFile.value._id, { password })
     unlockFileInList(unlockingFile.value._id, url)
+    // It may have been the folder's password, which opens the other results in there too.
+    await refreshSearch()
     unlockingFile.value = null
-  } catch {
-    filePwdError.value = t('orbit.error.wrongPassword')
+  } catch (e) {
+    filePwdError.value = unlockError(e)
   }
 }
 
@@ -278,6 +296,7 @@ async function handleMove(targetFolderId) {
     if (type === 'file') await api.moveFile(item._id, targetFolderId)
     else await api.moveFolder(item._id, targetFolderId)
     browse(currentFolderId.value)
+    refreshSearch()
   } catch (e) {
     console.error('Move failed:', e)
   } finally {
@@ -293,6 +312,7 @@ async function handleDrop({ type, id, targetId }) {
     console.error('Move failed:', e)
   } finally {
     browse(currentFolderId.value)
+    refreshSearch()
   }
 }
 
@@ -306,6 +326,7 @@ async function onSetPassword(password) {
       sessionStorage.removeItem(`orbit:url:file:${item._id}`)
     }
     browse(currentFolderId.value)
+    refreshSearch()
   } catch (e) {
     console.error('Set password failed:', e)
   } finally {
@@ -318,10 +339,7 @@ const pendingAuthError = ref(null)
 const renamingItem = ref(null)
 
 function withAuth(type, item, action) {
-  const verified = type === 'file'
-    ? (!item.protected || !!item.url)
-    : (!item.protected || !!sessionStorage.getItem(`orbit:verified:folder:${item._id}`))
-  if (verified) { action(); return }
+  if (!item.protected || (type === 'file' ? item.url : item.opened)) { action(); return }
   pendingAuth.value = { type, item, action }
   pendingAuthError.value = null
 }
@@ -331,16 +349,17 @@ async function onPendingAuth(password) {
   pendingAuthError.value = null
   try {
     if (type === 'file') {
-      const { url } = await api.unlockFile(item._id, password)
+      const { url } = await api.unlockFile(item._id, { password })
       unlockFileInList(item._id, url)
+      await refreshSearch()
     } else {
-      await api.verifyFolder(item._id, password)
-      sessionStorage.setItem(`orbit:verified:folder:${item._id}`, '1')
+      await api.unlockFolder(item._id, { password })
+      item.opened = true
     }
     pendingAuth.value = null
     action()
   } catch (e) {
-    pendingAuthError.value = e.status === 401 ? t('orbit.error.wrongPassword') : t('orbit.error.verificationFailed')
+    pendingAuthError.value = unlockError(e)
   }
 }
 
@@ -348,8 +367,18 @@ async function onRenameSubmit(newName) {
   if (!renamingItem.value) return
   const { type, item } = renamingItem.value
   renamingItem.value = null
-  if (type === 'file') await renameFile(item._id, newName)
-  else await renameFolder(item._id, newName)
+  if (type === 'file') await onRenameFile(item._id, newName)
+  else await onRenameFolder(item._id, newName)
+}
+
+async function onRenameFile(id, name) {
+  await renameFile(id, name)
+  refreshSearch()
+}
+
+async function onRenameFolder(id, name) {
+  await renameFolder(id, name)
+  refreshSearch()
 }
 
 const { uploads, uploadFiles, dismiss } = useUpload(onUploadDone)
@@ -365,27 +394,50 @@ onMounted(async () => {
   browse(q.folder ? String(q.folder) : null)
 })
 
+// Silent: a full reload would flash the spinner once per uploaded file.
 function onUploadDone() {
-  browse(currentFolderId.value)
+  silentRefresh()
 }
 
 const searchResults = ref({ folders: [], files: [] })
 const searchLoading = ref(false)
 let searchTimer = null
+let searchRequest = 0
+async function runSearch(spinner = true) {
+  const term = search.value.trim()
+  if (!term) return
+  const mine = ++searchRequest
+  try {
+    if (spinner) searchLoading.value = true
+    const found = await api.search(term)
+    if (mine !== searchRequest) return
+    searchResults.value = {
+      folders: found.folders,
+      files: found.files.map(f => {
+        const url = f.protected && !f.url && sessionStorage.getItem(`orbit:url:file:${f._id}`)
+        return url ? { ...f, url } : f
+      }),
+    }
+  } catch (e) {
+    console.error('Search failed:', e)
+  } finally {
+    if (mine === searchRequest) searchLoading.value = false
+  }
+}
 watch(search, (val) => {
   clearTimeout(searchTimer)
-  if (!val.trim()) { searchResults.value = { folders: [], files: [] }; return }
-  searchTimer = setTimeout(async () => {
-    try {
-      searchLoading.value = true
-      searchResults.value = await api.search(val.trim())
-    } catch (e) {
-      console.error('Search failed:', e)
-    } finally {
-      searchLoading.value = false
-    }
-  }, 300)
+  if (!val.trim()) {
+    searchRequest++
+    searchLoading.value = false
+    searchResults.value = { folders: [], files: [] }
+    return
+  }
+  searchTimer = setTimeout(runSearch, 300)
 })
+onUnmounted(() => clearTimeout(searchTimer))
+
+// Search results are their own list, so changes have to be fetched again.
+const refreshSearch = () => runSearch(false)
 
 const filteredFolders = computed(() => search.value ? searchResults.value.folders : folders.value)
 const filteredFiles = computed(() => search.value ? searchResults.value.files : files.value)
@@ -434,6 +486,33 @@ function handleFolderInput(e) {
   e.target.value = ''
 }
 
+// Saving an edit replaces the file, so the preview follows the new copy.
+async function onSaveText({ file, text }) {
+  previewSaving.value = true
+  previewSaveError.value = null
+  try {
+    const saved = await saveText(file, text)
+    await refreshSearch()
+    // Only the listed copy has a URL that opens inside a locked folder.
+    previewFile.value = filteredFiles.value.find(f => f._id === saved._id) ?? saved
+  } catch (e) {
+    previewSaveError.value = e.message
+  } finally {
+    previewSaving.value = false
+  }
+}
+
+function closePreview() {
+  previewFile.value = null
+  previewSaveError.value = null
+}
+
+// Uploads like any other file, so progress shows in the upload panel.
+function handleCreateText({ filename, text }) {
+  showNewText.value = false
+  uploadFiles([new File([text], filename, { type: 'text/plain' })], currentFolderId.value)
+}
+
 async function handleCreateFolder(name) {
   await createFolder(name)
   showCreateFolder.value = false
@@ -458,6 +537,7 @@ async function executeDelete() {
       items.filter(s => s.type === 'file').forEach(s => sessionStorage.removeItem(`orbit:url:file:${s.item._id}`))
       clearSelection()
       browse(currentFolderId.value)
+      refreshSearch()
     } catch (e) {
       console.error('Bulk delete failed:', e)
     }
@@ -465,6 +545,7 @@ async function executeDelete() {
     const { type, id } = confirmTarget.value
     if (type === 'file') await deleteFile(id)
     else await deleteFolder(id)
+    refreshSearch()
   }
   confirmTarget.value = null
 }
@@ -522,6 +603,17 @@ async function executeDelete() {
         >
           <FolderPlusIcon class="w-4 h-4 shrink-0" />
           <span class="hidden sm:inline">{{ t('orbit.toolbar.newFolder') }}</span>
+        </button>
+
+        <button
+          @click="showNewText = true"
+          :title="t('orbit.menu.newTextFile')"
+          class="cursor-pointer flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium whitespace-nowrap text-slate-700 dark:text-slate-300 bg-black/5 dark:bg-white/8 hover:bg-black/8 dark:hover:bg-white/12 rounded-xl transition-colors"
+        >
+          <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" :d="NEW_TEXT_ICON" />
+          </svg>
+          <span class="hidden xl:inline">{{ t('orbit.menu.newTextFile') }}</span>
         </button>
 
         <button
@@ -620,12 +712,12 @@ async function executeDelete() {
         :select-active="selectMode"
         :highlight-id="highlightId"
         @open-folder="navigate"
-        @rename-folder="renameFolder"
+        @rename-folder="onRenameFolder"
         @rename-folder-request="f => withAuth('folder', f, () => { renamingItem = { type: 'folder', item: f } })"
         @delete-folder="f => withAuth('folder', f, () => promptDelete('folder', f))"
         @set-password-folder="f => withAuth('folder', f, () => { settingPasswordFor = { type: 'folder', item: f } })"
         @move-folder="f => withAuth('folder', f, () => { movingItem = { type: 'folder', item: f } })"
-        @rename-file="renameFile"
+        @rename-file="onRenameFile"
         @rename-file-request="f => withAuth('file', f, () => { renamingItem = { type: 'file', item: f } })"
         @delete-file="f => withAuth('file', f, () => promptDelete('file', f))"
         @preview-file="previewFile = $event"
@@ -696,7 +788,19 @@ async function executeDelete() {
       @confirm="executeDelete"
       @cancel="confirmTarget = null"
     />
-    <FilePreviewModal :file="previewFile" @close="previewFile = null" @transcode="onTranscode" />
+    <NewTextFileModal
+      :show="showNewText"
+      @create="handleCreateText"
+      @cancel="showNewText = false"
+    />
+    <FilePreviewModal
+      :file="previewFile"
+      :saving="previewSaving"
+      :save-error="previewSaveError"
+      @close="closePreview"
+      @transcode="onTranscode"
+      @save="onSaveText"
+    />
     <PasswordPromptModal
       :show="!!lockedFolderId"
       :title="t('orbit.protected.folderTitle')"
@@ -714,7 +818,7 @@ async function executeDelete() {
     <MoveModal
       :show="!!movingItem"
       :item="movingItem ? { ...movingItem.item, type: movingItem.type } : null"
-      :current-folder-id="currentFolderId"
+      :current-folder-id="search ? (movingItem?.type === 'file' ? movingItem.item.folderId : movingItem?.item?.parentId) ?? null : currentFolderId"
       @move="handleMove"
       @cancel="movingItem = null"
     />

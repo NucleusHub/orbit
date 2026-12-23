@@ -10,18 +10,18 @@ export function useFiles() {
   const currentFolderId = ref(null)
   const lockedFolderId = ref(null)
 
+  // Only the newest listing may land; an older, slower one is dropped.
+  let request = 0
+
   async function browse(folderId = null) {
+    const mine = ++request
     loading.value = true
     error.value = null
     lockedFolderId.value = null
-    // A folder inside a locked one opens with the password already given for that one.
-    const outerId = currentFolderId.value
-    const outerPassword = outerId && sessionStorage.getItem(`orbit:pwd:folder:${outerId}`)
     currentFolderId.value = folderId
     try {
-      const password = folderId ? sessionStorage.getItem(`orbit:pwd:folder:${folderId}`) || outerPassword : null
-      const data = await api.browse(folderId, password)
-      if (password && data.breadcrumbs.some(c => c._id === outerId)) sessionStorage.setItem(`orbit:pwd:folder:${folderId}`, password)
+      const data = await api.browse(folderId)
+      if (mine !== request) return
       folders.value = data.folders
       files.value = data.files.map(f => {
         if (f.protected && !f.url) {
@@ -32,21 +32,22 @@ export function useFiles() {
       })
       breadcrumbs.value = data.breadcrumbs
     } catch (e) {
+      if (mine !== request) return
       if (e.status === 401 && e.data?.locked) {
         lockedFolderId.value = folderId
         return
       }
       error.value = e.message
     } finally {
-      loading.value = false
+      if (mine === request) loading.value = false
     }
   }
 
   async function silentRefresh() {
     try {
-      const fid = currentFolderId.value
-      const password = fid ? sessionStorage.getItem(`orbit:pwd:folder:${fid}`) : null
-      const data = await api.browse(fid, password)
+      const mine = request
+      const data = await api.browse(currentFolderId.value)
+      if (mine !== request) return
       folders.value = data.folders
       files.value = data.files.map(f => {
         if (f.protected && !f.url) {
@@ -59,16 +60,16 @@ export function useFiles() {
     }
   }
 
-  function unlockFolder(folderId, password) {
-    sessionStorage.setItem(`orbit:pwd:folder:${folderId}`, password)
-    lockedFolderId.value = null
-    browse(folderId)
+  // Throws when the proof (a password) is refused.
+  async function unlockFolder(folderId, proof) {
+    await api.unlockFolder(folderId, proof)
+    await browse(folderId)
   }
 
   function cancelFolderUnlock() {
     const parentId = breadcrumbs.value[breadcrumbs.value.length - 1]?._id ?? null
     lockedFolderId.value = null
-    currentFolderId.value = parentId
+    browse(parentId)
   }
 
   function unlockFileInList(fileId, url) {
@@ -114,9 +115,18 @@ export function useFiles() {
     sessionStorage.removeItem(`orbit:url:file:${id}`)
   }
 
+  /// The server can't rewrite a file's bytes: upload the new text, then delete the old file.
+  async function saveText(file, text) {
+    const saved = await api.upload(new File([text], file.filename, { type: 'text/plain' }), file.folderId ?? null)
+    await api.deleteFile(file._id)
+    sessionStorage.removeItem(`orbit:url:file:${file._id}`)
+    await browse(currentFolderId.value)
+    return saved
+  }
+
   return {
     folders, files, breadcrumbs, loading, error, currentFolderId, lockedFolderId,
     browse, silentRefresh, unlockFolder, cancelFolderUnlock, unlockFileInList, updateItem,
-    createFolder, renameFolder, deleteFolder, renameFile, deleteFile,
+    createFolder, renameFolder, deleteFolder, renameFile, deleteFile, saveText,
   }
 }

@@ -5,18 +5,18 @@ import File from '../models/File.js'
 import Folder from '../models/Folder.js'
 import { s3, BUCKET } from './files.js'
 import { verifyProfile } from '../middleware/auth.js'
+import { serviceKey } from '../core/server/auth.js'
 import { myGroups } from '../utils/scope.js'
 import { getObjectFor } from '../utils/s3Stream.js'
+import { contentHeaders } from '../utils/contentHeaders.js'
 
 const router = Router()
 
-const PRISM_KEY = process.env.JWT_SECRET || 'nucleus-jwt-secret'
-
 const MEDIA_EXT = /\.(jpe?g|png|webp|gif|heic|heif|avif|mp4|mov|mkv|webm|avi|m4v)$/i
 
-function requirePrismKey(req, res, next) {
+async function requirePrismKey(req, res, next) {
   const got = Buffer.from(req.get('X-Prism-Key') || '')
-  const want = Buffer.from(PRISM_KEY)
+  const want = Buffer.from(await serviceKey('prism'))
   if (got.length === want.length && timingSafeEqual(got, want)) return next()
   res.status(401).json({ error: 'Invalid or missing X-Prism-Key' })
 }
@@ -134,7 +134,9 @@ router.get('/stream', async (req, res) => {
     if (!out) return
 
     res.set('Accept-Ranges', 'bytes')
-    res.type(file.mimeType || out.ContentType || 'application/octet-stream')
+    const type = file.mimeType || out.ContentType || 'application/octet-stream'
+    res.type(type)
+    contentHeaders(res, type)
     if (out.ContentLength != null) res.set('Content-Length', String(out.ContentLength))
     if (out.ContentRange) {
       res.status(206)

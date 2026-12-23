@@ -1,14 +1,22 @@
 <script setup>
 import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
-import { getFileTypeInfo, canConvertMedia, formatEta } from '../utils/fileType.js'
+import { getFileTypeInfo, canConvertMedia, formatEta, isEditableTextFile } from '../utils/fileType.js'
+import { api } from '../api/orbit.js'
 import { useI18n } from '@core/useI18n.js'
 import { Icon, Spinner } from '@core/icons'
 import HelpCircleIcon from '@/assets/icons/help-circle.svg?component'
 
 const { t } = useI18n()
 
-const props = defineProps({ file: { type: Object, default: null } })
-const emit = defineEmits(['close', 'transcode'])
+// Larger files open read-only, as before.
+const MAX_EDIT_BYTES = 1_000_000
+
+const props = defineProps({
+  file: { type: Object, default: null },
+  saving: { type: Boolean, default: false },
+  saveError: { type: String, default: null },
+})
+const emit = defineEmits(['close', 'transcode', 'save'])
 
 const converting = computed(() => ['pending', 'processing'].includes(props.file?.transcodeStatus))
 const canConvert = computed(() => canConvertMedia(props.file))
@@ -21,10 +29,14 @@ const convertText = computed(() => {
   return eta ? `${base} · ${eta}` : base
 })
 
+// What the text view shows; for an editable file, the draft the user is changing.
 const textContent = ref(null)
+const savedText = ref(null)
+const editable = ref(false)
 const textLoading = ref(false)
 const textError = ref(false)
 const mediaError = ref(false)
+const dirty = computed(() => editable.value && savedText.value !== null && textContent.value !== savedText.value)
 
 const previewType = computed(() => {
   const mime = props.file?.mimeType || ''
@@ -47,25 +59,64 @@ const view = computed(() => (mediaError.value ? 'other' : previewType.value))
 
 const typeInfo = computed(() => getFileTypeInfo(props.file?.mimeType))
 
-watch(() => props.file, async (file) => {
+let loadToken = 0
+async function loadText(file) {
+  const token = ++loadToken
   textContent.value = null
+  savedText.value = null
+  editable.value = false
   textError.value = false
+  textLoading.value = true
+  try {
+    const wantsEdit = isEditableTextFile(file)
+    // Face ID locks live on the server and would be lost when the file is replaced, so check them first.
+    const [res, settings] = await Promise.all([fetch(file.url), wantsEdit ? api.getSettings().catch(() => null) : null])
+    // An error page must never become the text that gets saved over the file.
+    if (!res.ok) throw new Error(res.statusText)
+    const bytes = await res.arrayBuffer()
+    if (token !== loadToken) return
+    let text
+    try {
+      text = new TextDecoder('utf-8', { fatal: true }).decode(bytes)
+      editable.value = wantsEdit && !settings?.faceIdLocks?.[file._id] && bytes.byteLength <= MAX_EDIT_BYTES
+    } catch {
+      // Not UTF-8: saving would rewrite its characters, so it stays read-only.
+      text = new TextDecoder().decode(bytes)
+    }
+    textContent.value = text
+    savedText.value = editable.value ? text : null
+  } catch {
+    if (token === loadToken) textError.value = true
+  } finally {
+    if (token === loadToken) textLoading.value = false
+  }
+}
+
+watch(() => props.file, (file, prev) => {
   mediaError.value = false
   if (file && previewType.value === 'text') {
-    textLoading.value = true
-    try {
-      const r = await fetch(file.url)
-      textContent.value = await r.text()
-    } catch {
-      textError.value = true
-    } finally {
-      textLoading.value = false
-    }
+    // A refresh of the same file keeps unsaved edits.
+    if (file._id === prev?._id && dirty.value) return
+    loadText(file)
+  } else {
+    textContent.value = null
+    savedText.value = null
+    editable.value = false
+    textError.value = false
   }
 }, { immediate: true })
 
+function requestClose() {
+  if (dirty.value && !window.confirm(t('orbit.preview.discardConfirm'))) return
+  emit('close')
+}
+
+function save() {
+  if (dirty.value && !props.saving) emit('save', { file: props.file, text: textContent.value })
+}
+
 function onKey(e) {
-  if (e.key === 'Escape') emit('close')
+  if (e.key === 'Escape') requestClose()
 }
 onMounted(() => document.addEventListener('keydown', onKey))
 onUnmounted(() => document.removeEventListener('keydown', onKey))
@@ -77,7 +128,7 @@ onUnmounted(() => document.removeEventListener('keydown', onKey))
       <div v-if="file" class="fixed inset-0 z-50 flex flex-col bg-black/85 backdrop-blur-sm">
         <div class="flex items-center gap-3 px-4 h-14 bg-black/40 border-b border-white/10 shrink-0">
           <button
-            @click="$emit('close')"
+            @click="requestClose"
             class="cursor-pointer p-2 rounded-xl text-white/60 hover:text-white hover:bg-white/10 transition-colors shrink-0"
             :title="t('orbit.preview.close')"
           >
@@ -104,6 +155,15 @@ onUnmounted(() => document.removeEventListener('keydown', onKey))
             <span class="hidden sm:inline">{{ t('orbit.transcode.convert') }}</span>
           </button>
 
+          <button
+            v-if="dirty"
+            @click.stop="save"
+            :disabled="saving"
+            class="cursor-pointer flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium text-white bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 rounded-xl transition-colors shrink-0"
+          >
+            {{ t('core.button.save') }}
+          </button>
+
           <a
             :href="file.url"
             :download="file.filename"
@@ -115,7 +175,7 @@ onUnmounted(() => document.removeEventListener('keydown', onKey))
           </a>
         </div>
 
-        <div class="flex-1 overflow-hidden flex items-center justify-center p-4" @click.self="$emit('close')">
+        <div class="flex-1 overflow-hidden flex items-center justify-center p-4" @click.self="requestClose">
           <img
             v-if="view === 'image'"
             :src="file.url"
@@ -155,12 +215,19 @@ onUnmounted(() => document.removeEventListener('keydown', onKey))
           <div v-else-if="view === 'text'" class="w-full h-full flex flex-col rounded-lg overflow-hidden shadow-2xl" @click.stop>
             <div class="flex items-center gap-2 px-4 py-2.5 bg-slate-800 border-b border-white/10 shrink-0">
               <span class="text-xs font-mono text-slate-400">{{ file.filename }}</span>
+              <span v-if="saveError" class="ml-auto text-xs text-red-400">{{ saveError }}</span>
             </div>
             <div class="flex-1 overflow-auto bg-slate-900">
               <div v-if="textLoading" class="flex items-center justify-center h-full">
                 <Spinner class="w-6 h-6 text-indigo-400 animate-spin" />
               </div>
               <p v-else-if="textError" class="p-6 text-sm text-red-400">{{ t('orbit.preview.loadError') }}</p>
+              <textarea
+                v-else-if="editable"
+                v-model="textContent"
+                spellcheck="false"
+                class="w-full h-full min-h-full p-6 text-xs text-slate-200 font-mono leading-relaxed bg-transparent resize-none focus:outline-none"
+              />
               <pre v-else class="p-6 text-xs text-slate-300 font-mono leading-relaxed whitespace-pre-wrap break-words">{{ textContent }}</pre>
             </div>
           </div>

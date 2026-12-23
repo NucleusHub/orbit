@@ -16,7 +16,10 @@ import {
 } from '@aws-sdk/client-s3'
 import File from '../models/File.js'
 import Folder from '../models/Folder.js'
-import { hashPassword, verifyPassword } from '../utils/password.js'
+import { hashPassword, verifyHeaderPassword } from '../utils/password.js'
+import { serializeFile, rawUrl } from '../utils/serialize.js'
+import { contentHeaders, objectEtag, etagMatches } from '../utils/contentHeaders.js'
+import { escapeRegex } from '../utils/names.js'
 import { requireAuth } from '../middleware/auth.js'
 import { myGroups, groupIdSet, canView, canEdit, childScope, childOwnership } from '../utils/scope.js'
 import { mimeFor } from '../utils/mime.js'
@@ -25,8 +28,9 @@ import { planVideo } from '../utils/transcode.js'
 import { planImage } from '../utils/image.js'
 import { enqueue, getProgress } from '../transcodeQueue.js'
 import { getObjectFor } from '../utils/s3Stream.js'
-import { fileLock, folderLock, lockedFolderIds } from '../utils/locks.js'
-import { signFileToken, isUnlocked, signShareToken, isShared } from '../utils/fileTokens.js'
+import { fileLock, folderLock, folderLocks, lockingFolder } from '../utils/locks.js'
+import { signFileToken, isUnlocked, signShareToken, isShared, readFolderKey, isOpened } from '../utils/fileTokens.js'
+import { isProof, keyTo } from '../utils/unlock.js'
 import { trashFile } from '../trash.js'
 
 const router = express.Router()
@@ -36,6 +40,7 @@ router.use(async (req, _res, next) => {
   try {
     req.groups = await myGroups(req.profile.profileId)
     req.gset = groupIdSet(req.groups)
+    req.opened = readFolderKey(req.get('X-Orbit-Key'), req.profile.profileId)
     next()
   } catch (err) {
     next(err)
@@ -57,22 +62,7 @@ export const s3 = new S3Client({
   responseChecksumValidation: 'WHEN_REQUIRED',
 })
 
-export const rawUrl = (id, token) => `/api/orbit/files/${id}/raw${token ? `?t=${token}` : ''}`
-
-function serializeFile(f, req, inLockedFolder = false) {
-  const obj = f.toObject ? f.toObject() : { ...f }
-  const { passwordHash, ...rest } = obj
-  const prog = getProgress(obj._id)
-  const base = {
-    ...rest,
-    shared: !!obj.groupId,
-    canEdit: canEdit(obj, req.profile.profileId, req.gset),
-    transcodeStatus: obj.transcodeStatus || 'none',
-    ...(prog ? { transcodeProgress: prog.percent, transcodeEta: prog.eta } : {}),
-  }
-  if (passwordHash || inLockedFolder) return { ...base, protected: true }
-  return { ...base, url: rawUrl(obj._id) }
-}
+const serialize = (f, req, lock) => serializeFile(f, req, getProgress(f._id), lock)
 
 const MAX_UPLOAD_BYTES = parseInt(process.env.ORBIT_MAX_UPLOAD_BYTES, 10) || 5 * 1024 * 1024 * 1024
 const upload = multer({ dest: '/tmp/orbit-uploads', limits: { fileSize: MAX_UPLOAD_BYTES } })
@@ -125,13 +115,13 @@ router.get('/', async (req, res) => {
       const parent = await Folder.findById(fid)
       if (!canView(parent, pid, req.gset)) return res.status(404).json({ error: 'Not found' })
       const lock = await folderLock(parent)
-      if (lock && !verifyPassword(req.headers['x-folder-password'] || '', lock)) return res.status(401).json({ locked: true })
+      if (lock && !isOpened(req, lock) && !verifyHeaderPassword(req.headers['x-folder-password'], lock)) return res.status(401).json({ locked: true })
       scope = childScope(parent, pid)
     }
     const query = { folderId: fid, ...scope }
-    if (search) query.filename = { $regex: search, $options: 'i' }
+    if (search) query.filename = { $regex: escapeRegex(search), $options: 'i' }
     const files = await File.find(query).sort({ createdAt: -1 })
-    res.json(files.map(f => serializeFile(f, req)))
+    res.json(files.map(f => serialize(f, req)))
   } catch (err) {
     res.status(500).json({ error: err.message })
   }
@@ -146,7 +136,7 @@ router.get('/recent', async (req, res) => {
       Folder.find({ profileId: pid, groupId: null }).select('name parentId passwordHash').lean(),
     ])
     const byId = new Map(folders.map(f => [String(f._id), f]))
-    const locked = lockedFolderIds(folders)
+    const locked = folderLocks(folders)
     const pathOf = (fid) => {
       const parts = []
       let cur = fid ? byId.get(String(fid)) : null
@@ -158,7 +148,7 @@ router.get('/recent', async (req, res) => {
       return parts
     }
     res.json(files.map(f => ({
-      ...serializeFile(f, req, locked.has(String(f.folderId))),
+      ...serialize(f, req, locked.has(String(f.folderId)) ? 'closed' : null),
       folderId: f.folderId ? String(f.folderId) : null,
       path: pathOf(f.folderId),
     })))
@@ -234,7 +224,7 @@ router.post('/upload', uploadSingle('file'), async (req, res) => {
       }
     }
 
-    res.status(201).json(serializeFile(doc, req))
+    res.status(201).json(serialize(doc, req))
   } catch (err) {
     if (stored && objectKey) {
       await s3.send(new DeleteObjectCommand({ Bucket: BUCKET, Key: objectKey })).catch(() => {})
@@ -316,7 +306,7 @@ router.post('/:id/save', async (req, res) => {
       folderId: null,
       profileId: pid,
     })
-    res.status(201).json(serializeFile(doc, req))
+    res.status(201).json(serialize(doc, req))
   } catch (err) {
     res.status(500).json({ error: err.message })
   }
@@ -336,7 +326,7 @@ router.patch('/:id/rename', async (req, res) => {
     if (!file) return
     file.filename = req.body.filename
     await file.save()
-    res.json(serializeFile(file, req))
+    res.json(serialize(file, req))
   } catch (err) {
     res.status(500).json({ error: err.message })
   }
@@ -360,7 +350,7 @@ router.patch('/:id/move', async (req, res) => {
     file.ownerId = own.ownerId
     file.profileId = own.profileId
     await file.save()
-    res.json(serializeFile(file, req))
+    res.json(serialize(file, req))
   } catch (err) {
     res.status(500).json({ error: err.message })
   }
@@ -372,7 +362,7 @@ router.patch('/:id/password', async (req, res) => {
     if (!file) return
     file.passwordHash = req.body.password ? hashPassword(req.body.password) : null
     await file.save()
-    res.json(serializeFile(file, req))
+    res.json(serialize(file, req))
   } catch (err) {
     res.status(500).json({ error: err.message })
   }
@@ -387,12 +377,12 @@ router.post('/:id/transcode', async (req, res) => {
       return res.status(400).json({ error: 'Only videos and images can be converted' })
     }
     if (file.transcodeStatus === 'pending' || file.transcodeStatus === 'processing') {
-      return res.json(serializeFile(file, req))
+      return res.json(serialize(file, req))
     }
     file.transcodeStatus = 'pending'
     await file.save()
     enqueue(file._id)
-    res.json(serializeFile(file, req))
+    res.json(serialize(file, req))
   } catch (err) {
     res.status(500).json({ error: err.message })
   }
@@ -402,12 +392,14 @@ router.post('/:id/unlock', async (req, res) => {
   try {
     const file = await File.findById(req.params.id)
     if (!canView(file, req.profile.profileId, req.gset)) return res.status(404).json({ error: 'Not found' })
-    const lock = await fileLock(file)
-    if (!lock) return res.json({ url: rawUrl(file._id) })
-    if (!verifyPassword(req.body.password || '', lock)) {
+    // Without a password of its own it takes its folder's, which opens that folder too.
+    const locking = file.passwordHash ? file : await lockingFolder(await Folder.findById(file.folderId))
+    if (!locking) return res.json({ url: rawUrl(file._id) })
+    if (!isProof(req.body, locking.passwordHash)) {
       return res.status(401).json({ error: 'Wrong password' })
     }
-    res.json({ url: rawUrl(file._id, signFileToken(file._id)) })
+    const key = file.passwordHash ? undefined : await keyTo(locking, req)
+    res.json({ url: rawUrl(file._id, signFileToken(file._id)), key })
   } catch (err) {
     res.status(500).json({ error: err.message })
   }
@@ -420,11 +412,16 @@ router.get('/:id/raw', async (req, res) => {
     if (status === 404) return res.status(404).end()
     if (status === 403) return res.status(403).json({ error: 'Locked' })
 
+    const etag = objectEtag(file.objectKey)
+    res.set({ 'Cache-Control': 'private, no-cache', ETag: etag })
+    if (etagMatches(req.headers['if-none-match'], etag)) return res.status(304).end()
+
     const range = req.headers.range
     const out = await getObjectFor(s3, new GetObjectCommand({ Bucket: BUCKET, Key: file.objectKey, ...(range ? { Range: range } : {}) }), res)
     if (!out) return
     res.set('Accept-Ranges', 'bytes')
     if (file.mimeType) res.type(file.mimeType)
+    contentHeaders(res, file.mimeType)
     if (out.ContentLength != null) res.set('Content-Length', String(out.ContentLength))
     if (out.ContentRange) { res.status(206); res.set('Content-Range', out.ContentRange) }
     const body = out.Body

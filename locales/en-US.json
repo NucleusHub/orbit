@@ -9,6 +9,7 @@
   "orbit.toolbar.more": "More",
 
   "orbit.menu.newFolder": "New Folder",
+  "orbit.menu.newTextFile": "New Text File",
   "orbit.menu.uploadFiles": "Upload Files",
   "orbit.menu.uploadFolder": "Upload Folder",
   "orbit.menu.listView": "List View",
@@ -115,6 +116,9 @@
   "orbit.preview.downloadToOpen": "Download it to open in its original app.",
   "orbit.preview.noPreview": "No preview available",
   "orbit.preview.downloadFile": "Download file",
+  "orbit.preview.discardConfirm": "Your edits to this file haven’t been saved. Discard them?",
+  "orbit.text.untitled": "Untitled",
+  "orbit.text.contentPlaceholder": "Write something…",
 
   "orbit.settings.title": "Settings",
   "orbit.settings.subtitle": "Preferences for how your files are handled. Changes apply to new uploads.",

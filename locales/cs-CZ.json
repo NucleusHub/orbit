@@ -9,6 +9,7 @@
   "orbit.toolbar.more": "Více",
 
   "orbit.menu.newFolder": "Nová složka",
+  "orbit.menu.newTextFile": "Nový textový soubor",
   "orbit.menu.uploadFiles": "Nahrát soubory",
   "orbit.menu.uploadFolder": "Nahrát složku",
   "orbit.menu.listView": "Zobrazení seznamu",
@@ -115,6 +116,9 @@
   "orbit.preview.downloadToOpen": "Stáhněte jej a otevřete v původní aplikaci.",
   "orbit.preview.noPreview": "Náhled není k dispozici",
   "orbit.preview.downloadFile": "Stáhnout soubor",
+  "orbit.preview.discardConfirm": "Úpravy tohoto souboru nejsou uložené. Zahodit je?",
+  "orbit.text.untitled": "Bez názvu",
+  "orbit.text.contentPlaceholder": "Napište text…",
 
   "orbit.settings.title": "Nastavení",
   "orbit.settings.subtitle": "Předvolby pro zacházení s vašimi soubory. Změny se projeví u nových nahrání.",

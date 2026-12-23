@@ -10,7 +10,7 @@ export function useUpload(onComplete) {
     uploads.value = uploads.value.map(u => (u.id === id ? { ...u, ...changes } : u))
   }
 
-  async function uploadOne(file, folderId) {
+  async function uploadOne(file, folderId, folderError) {
     const id = Math.random().toString(36).slice(2)
     uploads.value = [...uploads.value, {
       id, filename: file.name, progress: 0, status: 'uploading',
@@ -23,6 +23,7 @@ export function useUpload(onComplete) {
     let speed = 0
 
     try {
+      if (folderError) throw folderError
       const saved = await api.upload(file, folderId, (loaded, total) => {
         const now = Date.now()
         const dt = (now - lastTime) / 1000
@@ -73,6 +74,7 @@ export function useUpload(onComplete) {
     if (!entries.length) return
 
     const cache = new Map()
+    const failed = new Map()
     const dirs = [...new Set(entries.map(e => dirOf(e.relativePath)).filter(Boolean))]
       .sort((a, b) => a.split('/').length - b.split('/').length)
 
@@ -80,14 +82,13 @@ export function useUpload(onComplete) {
       try {
         await ensureFolderPath(dir.split('/'), folderId, cache)
       } catch (e) {
-        console.error('Failed to create folder during upload:', dir, e)
+        failed.set(dir, e)
       }
     }
 
     const tasks = entries.map(e => () => {
       const dir = dirOf(e.relativePath)
-      const target = dir ? (cache.get(dir) ?? folderId) : folderId
-      return uploadOne(e.file, target)
+      return uploadOne(e.file, dir ? cache.get(dir) : folderId, failed.get(dir))
     })
 
     await runPool(tasks, MAX_CONCURRENT)

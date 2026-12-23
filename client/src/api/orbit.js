@@ -1,7 +1,15 @@
 const BASE = '/api/orbit'
 
-async function req(method, path, body, extraHeaders = {}) {
-  const opts = { method, headers: { ...extraHeaders } }
+// The server's key to every folder opened in this tab. All requests carry it, so each password is asked for once.
+const KEY = 'orbit:key'
+function keepKey({ key, ...rest }) {
+  if (key) sessionStorage.setItem(KEY, key)
+  return rest
+}
+
+async function req(method, path, body) {
+  const key = sessionStorage.getItem(KEY)
+  const opts = { method, headers: key ? { 'X-Orbit-Key': key } : {} }
   if (body !== undefined) {
     opts.headers['Content-Type'] = 'application/json'
     opts.body = JSON.stringify(body)
@@ -19,10 +27,8 @@ async function req(method, path, body, extraHeaders = {}) {
 }
 
 export const api = {
-  browse: (parentId, password) => {
-    const headers = password ? { 'X-Folder-Password': password } : {}
-    return req('GET', `/folders/browse${parentId ? `?parentId=${parentId}` : ''}`, undefined, headers)
-  },
+  browse: (parentId) =>
+    req('GET', `/folders/browse${parentId ? `?parentId=${parentId}` : ''}`),
   createFolder: (name, parentId) =>
     req('POST', '/folders', { name, parentId }),
   renameFolder: (id, name) =>
@@ -37,14 +43,15 @@ export const api = {
     req('PATCH', `/folders/${id}/move`, { parentId }),
   moveFile: (id, folderId) =>
     req('PATCH', `/files/${id}/move`, { folderId }),
-  verifyFolder: (id, password) =>
-    req('POST', `/folders/${id}/verify`, { password }),
+  // `proof` is what the person unlocks with: { password } today, Touch ID could be another.
+  unlockFolder: (id, proof) =>
+    req('POST', `/folders/${id}/unlock`, proof).then(keepKey),
   setFolderPassword: (id, password) =>
     req('PATCH', `/folders/${id}/password`, { password }),
   setFilePassword: (id, password) =>
     req('PATCH', `/files/${id}/password`, { password }),
-  unlockFile: (id, password) =>
-    req('POST', `/files/${id}/unlock`, { password }),
+  unlockFile: (id, proof) =>
+    req('POST', `/files/${id}/unlock`, proof).then(keepKey),
   upload: (file, folderId, onProgress) =>
     new Promise((resolve, reject) => {
       const xhr = new XMLHttpRequest()

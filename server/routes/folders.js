@@ -1,12 +1,14 @@
 import express from 'express'
 import Folder from '../models/Folder.js'
 import File from '../models/File.js'
-import { rawUrl } from './files.js'
-import { signFileToken } from '../utils/fileTokens.js'
-import { folderLock, lockedFolderIds } from '../utils/locks.js'
+import { serializeFile } from '../utils/serialize.js'
+import { signFileToken, signFolderKey, readFolderKey, isOpened } from '../utils/fileTokens.js'
+import { escapeRegex } from '../utils/names.js'
+import { folderLock, folderLocks, lockingFolder, MAX_DEPTH } from '../utils/locks.js'
+import { isProof, keyTo } from '../utils/unlock.js'
 import { trashFolder } from '../trash.js'
 import { getProgress } from '../transcodeQueue.js'
-import { hashPassword, verifyPassword } from '../utils/password.js'
+import { hashPassword, verifyPassword, verifyHeaderPassword } from '../utils/password.js'
 import { requireAuth } from '../middleware/auth.js'
 import {
   myGroups, groupIdSet, canView, canEdit,
@@ -40,6 +42,7 @@ router.use(async (req, _res, next) => {
   try {
     req.groups = await myGroups(req.profile.profileId)
     req.gset = groupIdSet(req.groups)
+    req.opened = readFolderKey(req.get('X-Orbit-Key'), req.profile.profileId)
     next()
   } catch (err) {
     next(err)
@@ -52,34 +55,20 @@ function serializeFolder(f, req) {
   return {
     ...rest,
     protected: !!passwordHash,
+    opened: !!passwordHash && isOpened(req, passwordHash),
     shared: !!obj.groupId,
     locked: !!obj.isGroupRoot,
     canEdit: canEdit(obj, req.profile.profileId, req.gset),
   }
 }
 
-// `lock`: 'open' when the folder's password was given, 'closed' when it's needed.
-function serializeFile(f, req, lock = null) {
-  const obj = f.toObject ? f.toObject() : { ...f }
-  const { passwordHash, ...rest } = obj
-  const prog = getProgress(obj._id)
-  const base = {
-    ...rest,
-    shared: !!obj.groupId,
-    canEdit: canEdit(obj, req.profile.profileId, req.gset),
-    transcodeStatus: obj.transcodeStatus || 'none',
-    ...(prog ? { transcodeProgress: prog.percent, transcodeEta: prog.eta } : {}),
-  }
-  if (passwordHash || lock === 'closed') return { ...base, protected: true }
-  if (lock === 'open') return { ...base, url: rawUrl(obj._id, signFileToken(obj._id)) }
-  return { ...base, url: rawUrl(obj._id) }
-}
+const serialize = (f, req, lock) => serializeFile(f, req, getProgress(f._id), lock, signFileToken)
 
 async function buildBreadcrumbs(folderId) {
   if (!folderId) return []
   const crumbs = []
   let current = await Folder.findById(folderId)
-  while (current) {
+  while (current && crumbs.length < MAX_DEPTH) {
     crumbs.unshift({ _id: current._id, name: current.name })
     if (!current.parentId) break
     current = await Folder.findById(current.parentId)
@@ -105,6 +94,20 @@ router.post('/:id/verify', async (req, res) => {
   }
 })
 
+// Opens a folder and everything inside it: later requests carry the key it answers with.
+router.post('/:id/unlock', async (req, res) => {
+  try {
+    const folder = await Folder.findById(req.params.id)
+    if (!canView(folder, req.profile.profileId, req.gset)) return res.status(404).json({ error: 'Not found' })
+    const locking = await lockingFolder(folder)
+    if (!locking) return res.json({ key: signFolderKey(req.profile.profileId, req.opened, []) })
+    if (!isProof(req.body, locking.passwordHash)) return res.status(401).json({ error: 'Wrong password' })
+    res.json({ key: await keyTo(locking, req) })
+  } catch (err) {
+    res.status(500).json({ error: err.message })
+  }
+})
+
 router.get('/browse', async (req, res) => {
   try {
     const pid = req.profile.profileId
@@ -117,7 +120,7 @@ router.get('/browse', async (req, res) => {
       parent = await Folder.findById(folderId)
       if (!canView(parent, pid, req.gset)) return res.status(404).json({ error: 'Not found' })
       lock = await folderLock(parent)
-      if (lock && !verifyPassword(req.headers['x-folder-password'] || '', lock)) {
+      if (lock && !isOpened(req, lock) && !verifyHeaderPassword(req.headers['x-folder-password'], lock)) {
         return res.status(401).json({ locked: true })
       }
     }
@@ -137,7 +140,7 @@ router.get('/browse', async (req, res) => {
 
     res.json({
       folders: folderList.map(f => serializeFolder(f, req)),
-      files: rawFiles.map(f => serializeFile(f, req, lock && 'open')),
+      files: rawFiles.map(f => serialize(f, req, lock && 'open')),
       breadcrumbs,
     })
   } catch (err) {
@@ -149,15 +152,19 @@ router.get('/search', async (req, res) => {
   try {
     const q = (req.query.q || '').trim()
     if (!q) return res.json({ folders: [], files: [] })
-    const regex = new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i')
+    const regex = new RegExp(escapeRegex(q), 'i')
     const vis = visibleFilter(req)
     const [folders, files, all] = await Promise.all([
       Folder.find({ ...vis, name: regex }),
       File.find({ ...vis, filename: regex }),
       Folder.find(vis).select('parentId passwordHash').lean(),
     ])
-    const locked = lockedFolderIds(all)
-    res.json({ folders: folders.map(f => serializeFolder(f, req)), files: files.map(f => serializeFile(f, req, locked.has(String(f.folderId)) ? 'closed' : null)) })
+    const locks = folderLocks(all)
+    const lockOf = (f) => {
+      const lock = locks.get(String(f.folderId))
+      return lock && (isOpened(req, lock) ? 'open' : 'closed')
+    }
+    res.json({ folders: folders.map(f => serializeFolder(f, req)), files: files.map(f => serialize(f, req, lockOf(f))) })
   } catch (err) {
     res.status(500).json({ error: err.message })
   }
@@ -241,8 +248,8 @@ router.patch('/:id/move', async (req, res) => {
       targetFolder = await Folder.findById(target)
       if (!canView(targetFolder, pid, req.gset)) return res.status(404).json({ error: 'Not found' })
       let cur = targetFolder
-      while (cur) {
-        if (String(cur._id) === req.params.id) return res.status(400).json({ error: 'Cannot move folder into its own descendant' })
+      for (let depth = 0; cur && depth < MAX_DEPTH; depth++) {
+        if (String(cur._id) === String(folder._id)) return res.status(400).json({ error: 'Cannot move folder into its own descendant' })
         if (!cur.parentId) break
         cur = await Folder.findById(cur.parentId)
       }

@@ -25,6 +25,11 @@ export function canConvertMedia(file) {
   return mime.startsWith('video/') || IMAGE_NEEDS_CONVERT.has(mime)
 }
 
+/// Plain .txt files the web can rewrite. A save makes a new file id, so protected and shared files are left out.
+export function isEditableTextFile(file) {
+  return !!file && file.canEdit !== false && !file.protected && !file.shared && /\.txt$/i.test(file.filename || '')
+}
+
 export function formatEta(sec) {
   if (sec == null || !Number.isFinite(sec) || sec < 0) return ''
   if (sec < 60) return `${Math.max(1, Math.round(sec))}s`

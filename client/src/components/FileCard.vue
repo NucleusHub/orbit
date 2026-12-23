@@ -158,7 +158,7 @@ function cancelEdit() {
         ]"
       >
         <Icon name="lock" v-if="isLocked" class="w-4 h-4 text-slate-400 dark:text-slate-500" />
-        <img v-else-if="showThumb" :src="file.url" :alt="file.filename" draggable="false" class="w-full h-full object-cover" @error="imgError = true" />
+        <img v-else-if="showThumb" :src="file.url" :alt="file.filename" loading="lazy" decoding="async" draggable="false" class="w-full h-full object-cover" @error="imgError = true" />
         <svg v-else class="w-4 h-4" :class="typeInfo.color" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
           <path stroke-linecap="round" stroke-linejoin="round" :d="typeInfo.icon" />
         </svg>
@@ -240,6 +240,8 @@ function cancelEdit() {
         v-else-if="showThumb"
         :src="file.url"
         :alt="file.filename"
+        loading="lazy"
+        decoding="async"
         draggable="false"
         class="w-full h-full object-cover"
         @error="imgError = true"
