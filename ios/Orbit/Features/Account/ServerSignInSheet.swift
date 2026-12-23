@@ -3,7 +3,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 extension UTType {
-    static let nucleusServer = UTType(exportedAs: "com.nucleushome.server")
+    static let nucleusServer = UTType(importedAs: "com.nucleushome.server")
 }
 
 /// Picks the Nucleus ID server, checks it and its code, then hands over to the browser sign-in.

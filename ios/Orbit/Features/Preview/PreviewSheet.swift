@@ -12,6 +12,8 @@ struct PreviewSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var currentID: String?
     @State private var sharing = false
+    /// An edited text file with changes not yet saved: no paging or closing until saved or discarded.
+    @State private var unsaved = false
 
     /// The files the preview was opened among, in their order.
     private var pages: [OrbitFile] {
@@ -36,12 +38,14 @@ struct PreviewSheet: View {
         }
         .preferredColorScheme(.dark)
         .presentationBackground(.black)
+        .interactiveDismissDisabled(unsaved)
         .onAppear { if currentID == nil { currentID = file.id } }
         .onChange(of: files.isFaceIDLocked(.file(current))) { _, locked in
             // Relocked while open (back from the background): close rather than keep the file on screen.
             if locked, files.faceIDLock(for: current.id) == nil { dismiss() }
         }
         .onChange(of: currentID) { _, _ in Haptics.selection() }
+        .task(id: currentID) { prefetchNeighbours() }
         .task(id: "\(current.id)-\(current.transcodeStatus.isActive)") {
             // Keeps the progress moving even when the folder page behind isn't polling (search results).
             while current.transcodeStatus.isActive, !Task.isCancelled {
@@ -51,26 +55,51 @@ struct PreviewSheet: View {
         }
     }
 
+    /// The photos either side load ahead, so a swipe lands on a sharp image.
+    private func prefetchNeighbours() {
+        guard let i = pages.firstIndex(where: { $0.id == current.id }) else { return }
+        for page in pages[max(0, i - 1)...min(pages.count - 1, i + 1)]
+        where page.kind == .image && !files.isFaceIDLocked(.file(page)) && files.isOpenlyListed(page) {
+            PreviewImageCache.shared.prefetch(page, store: files)
+        }
+    }
+
     private var pager: some View {
         ScrollView(.horizontal) {
             LazyHStack(spacing: 0) {
                 ForEach(pages) { page in
-                    FilePage(file: page, isCurrent: page.id == (currentID ?? file.id))
-                        .opacity(currentID == nil ? 0 : 1)
-                        .containerRelativeFrame([.horizontal, .vertical])
-                        .id(page.id)
+                    FilePage(file: page, isCurrent: page.id == (currentID ?? file.id), unsaved: $unsaved) { saved in
+                        // Saving an edit replaces the file with a new id; the pager moves to the copy.
+                        unsaved = false
+                        currentID = saved.id
+                    }
+                    .opacity(currentID == nil ? 0 : 1)
+                    .containerRelativeFrame([.horizontal, .vertical])
+                    .id(page.id)
                 }
             }
             .scrollTargetLayout()
         }
         .scrollTargetBehavior(.paging)
         .scrollPosition(id: $currentID)
+        .scrollDisabled(unsaved)
         .scrollIndicators(.hidden)
+    }
+
+    /// Closing with unsaved edits asks first.
+    private func close() {
+        guard unsaved else { return dismiss() }
+        Task {
+            guard await navigator.confirm(title: String(localized: "Discard changes?"), message: String(localized: "Your edits to this file haven't been saved."),
+                                          actions: [String(localized: "Discard")], destructive: true) == 0 else { return }
+            unsaved = false
+            dismiss()
+        }
     }
 
     private var header: some View {
         HStack(spacing: 10) {
-            GlassCircleButton("xmark") { dismiss() }
+            GlassCircleButton("xmark") { close() }
                 .accessibilityLabel("Close")
             VStack(alignment: .leading, spacing: 1) {
                 Text(verbatim: current.filename)
@@ -112,11 +141,16 @@ struct PreviewSheet: View {
 private struct FilePage: View {
     let file: OrbitFile
     let isCurrent: Bool
+    @Binding var unsaved: Bool
+    let replaced: (OrbitFile) -> Void
     @Environment(FilesStore.self) private var files
 
     var body: some View {
         if files.isFaceIDLocked(.file(file)) {
             FaceIDPage(file: file)
+        } else if file.isEditableText, file.size <= 1_000_000, files.ownFaceIDLock(.file(file)) == nil {
+            // A text file's preview is its editor. Locked or large ones stay read-only.
+            EditableTextPage(file: file, unsaved: $unsaved, replaced: replaced)
         } else {
             switch file.kind {
             case .image: ImagePreview(file: file)
@@ -146,7 +180,7 @@ private struct FaceIDPage: View {
                     if navigator.sheet == nil { navigator.present(.preview(file, in: file.folderId)) }
                 }
             } label: {
-                Label("Unlock with Face ID", systemImage: "faceid")
+                Label("Unlock with Face ID", systemImage: "faceid").padding(.horizontal, 24)
             }
             .buttonStyle(NucleusPrimaryButtonStyle())
             .fixedSize()
@@ -205,7 +239,7 @@ private struct Loaded<Content: View>: View {
                 // A search hit inside a protected folder: its plain URL is refused until unlocked.
                 locked = true
             } catch {
-                problem = error.orbitMessage
+                if !Task.isCancelled { problem = error.orbitMessage }
             }
         }
     }
@@ -219,10 +253,12 @@ struct LockedPreview: View {
     var body: some View {
         VStack(spacing: 16) {
             PreviewProblem(message: String(localized: "This file is in a protected folder."))
-            Button("Unlock") {
+            Button {
                 // The unlock sheet replaces this one, then reopens the preview with the unlocked URL.
                 let file = file
                 navigator.unlock(.file(file)) { navigator.present(.preview(file, in: file.folderId)) }
+            } label: {
+                Text("Unlock").padding(.horizontal, 32)
             }
             .buttonStyle(NucleusPrimaryButtonStyle())
             .fixedSize()
@@ -244,19 +280,49 @@ struct PreviewProblem: View {
 
 struct ImagePreview: View {
     let file: OrbitFile
+    @Environment(FilesStore.self) private var files
+    @State private var image: UIImage?
+    @State private var problem: String?
+    @State private var locked = false
 
     var body: some View {
-        Loaded(file: file, maxBytes: nil) { data in
-            // Screen-sized, so swiping through many photos doesn't keep full-resolution bitmaps around.
-            if let image = ThumbnailCache.downsample(data, maxPixel: 3000) {
+        Group {
+            if let shown = image ?? (files.isOpenlyListed(file) ? PreviewImageCache.shared.cached(file) : nil) {
                 ZoomContainer {
-                    let view = UIImageView(image: image)
+                    let view = UIImageView(image: shown)
                     view.contentMode = .scaleAspectFit
                     return view
                 }
                 .accessibilityLabel(Text(verbatim: file.filename))
+            } else if locked {
+                LockedPreview(file: file)
+            } else if let problem {
+                PreviewProblem(message: problem)
+            } else if let thumbnail = ThumbnailCache.shared.placeholder(for: file) {
+                // The grid's thumbnail stands in until the full image arrives.
+                Image(uiImage: thumbnail).resizable().scaledToFit()
             } else {
-                PreviewProblem(message: String(localized: "This image can't be shown here. Share it to open it elsewhere."))
+                ProgressView().tint(.white).controlSize(.large)
+            }
+        }
+        .onDisappear { image = nil }
+        .task(id: "\(file.id)-\(file.updatedAt)") {
+            // Protected files and search hits from folders not opened go to the server every time.
+            let cacheable = files.isOpenlyListed(file)
+            guard !cacheable || PreviewImageCache.shared.cached(file) == nil else { return }
+            do {
+                let decoded = cacheable
+                    ? try await PreviewImageCache.shared.image(for: file, store: files)
+                    : try await files.data(for: file).decodedForPreview()
+                if let decoded {
+                    image = decoded
+                } else {
+                    problem = String(localized: "This image can't be shown here. Share it to open it elsewhere.")
+                }
+            } catch OrbitError.forbidden {
+                locked = true
+            } catch {
+                if !Task.isCancelled { problem = error.orbitMessage }
             }
         }
     }
@@ -356,7 +422,8 @@ struct MediaPreview: View {
             locked = true
             return
         } catch {
-            problem = error.orbitMessage
+            // Swiped past: not a failure, and it starts again on the way back.
+            if !Task.isCancelled { problem = error.orbitMessage }
             return
         }
         guard let path = files.resolvedURL(for: file) else { locked = true; return }
@@ -366,6 +433,7 @@ struct MediaPreview: View {
             let item = AVPlayerItem(asset: asset)
             let next = AVPlayer(playerItem: item)
             if time != .zero { await next.seek(to: time) }
+            guard !Task.isCancelled else { return }
             player = next
             if isCurrent { next.play() }
             for await status in item.publisher(for: \.status).values {
@@ -373,7 +441,7 @@ struct MediaPreview: View {
                 if status == .readyToPlay { break }
             }
         } catch {
-            problem = error.orbitMessage
+            if !Task.isCancelled { problem = error.orbitMessage }
         }
     }
 

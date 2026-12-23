@@ -27,6 +27,8 @@ final class SampleFiles: FilesService, @unchecked Sendable {
     private var current = OrbitSettings(transcodeVideos: true, convertImages: true)
     /// Makes `settings()` fail, to test that locks fail closed.
     var failSettings = false
+    /// Makes every request fail, as without a connection.
+    var offline = false
     /// Simulated network time per request.
     var delay: Duration = .zero
     private var nextID = 0
@@ -293,6 +295,7 @@ final class SampleFiles: FilesService, @unchecked Sendable {
 
     private func pause() async throws {
         if delay > .zero { try await Task.sleep(for: delay) }
+        if offline { throw URLError(.notConnectedToInternet) }
     }
 
     private func editFile(_ id: String, _ change: (inout Item) -> Void) async throws -> OrbitFile {
@@ -390,6 +393,8 @@ final class SampleFiles: FilesService, @unchecked Sendable {
         let documents = folder("Documents")
         let invoices = folder("Invoices", in: documents)
         let work = folder("Work", password: "orbit")
+        let reports = folder("Reports", in: work)
+        let reviews = folder("Reviews", in: work)
         _ = folder("Music")
 
         file("Lake at dawn.jpg", "image/jpeg", in: nil, ago: 0.2, data: Self.image(0x4F46E5, 0x22D3EE))
@@ -405,6 +410,8 @@ final class SampleFiles: FilesService, @unchecked Sendable {
         file("config.json", "application/json", in: documents, ago: 300, data: Data(#"{ "theme": "midnight", "sync": true }"#.utf8))
         file("Contract.pdf", "application/pdf", in: work, ago: 12, data: Self.pdf("Contract"))
         file("Salaries.csv", "text/csv", in: work, ago: 14, data: Data("name,amount\nHonza,1\n".utf8))
+        file("Q3 report.pdf", "application/pdf", in: reports, ago: 100, data: Self.pdf("Q3 report"))
+        file("Review notes.txt", "text/plain", in: reviews, ago: 110, data: Data("Ask about the office.\n".utf8))
         file("Passport.jpg", "image/jpeg", in: documents, ago: 400, data: Self.image(0x334155, 0x94A3B8), password: "orbit")
         file("Holiday plan.txt", "text/plain", in: family, ago: 3, data: Data("Pack the tent.\n".utf8), shared: true)
         file("Grandma.jpg", "image/jpeg", in: family, ago: 90, data: Self.image(0xE11D48, 0xFBBF24), shared: true)

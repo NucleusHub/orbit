@@ -215,7 +215,8 @@ struct VideoPreview: View {
             locked = true
             return
         } catch {
-            problem = error.orbitMessage
+            // Swiped past: not a failure, and it starts again on the way back.
+            if !Task.isCancelled { problem = error.orbitMessage }
             return
         }
         guard let path = files.resolvedURL(for: file) else { locked = true; return }
@@ -224,6 +225,8 @@ struct VideoPreview: View {
             let item = AVPlayerItem(asset: AVURLAsset(url: url, options: ["AVURLAssetHTTPHeaderFieldsKey": headers]))
             let player = AVPlayer(playerItem: item)
             if time != .zero { await player.seek(to: time) }
+            guard !Task.isCancelled else { return }
+            playback?.stop()
             playback = Playback(player: player)
             if isCurrent { player.play() }
             for await status in item.publisher(for: \.status).values {
@@ -231,7 +234,7 @@ struct VideoPreview: View {
                 if status == .readyToPlay { break }
             }
         } catch {
-            problem = error.orbitMessage
+            if !Task.isCancelled { problem = error.orbitMessage }
         }
     }
 

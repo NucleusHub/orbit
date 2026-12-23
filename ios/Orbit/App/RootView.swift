@@ -91,10 +91,19 @@ struct RootView: View {
             case .background:
                 if preferences.appLock || !files.faceIDPassed.isEmpty { shielded = true }
                 lock.didEnterBackground()
-                if !files.faceIDPassed.isEmpty, navigator.sheet != nil, navigator.sheet != .welcome { navigator.sheet = nil }
+                if !files.faceIDPassed.isEmpty, closesOnRelock(navigator.sheet) { navigator.sheet = nil }
                 files.relockFaceID()
             @unknown default: break
             }
+        }
+    }
+
+    /// A new text file outside any lock stays, so switching apps doesn't lose what was typed.
+    private func closesOnRelock(_ sheet: Sheet?) -> Bool {
+        switch sheet {
+        case nil, .welcome: false
+        case .newText(let parent): files.hasFaceIDLock(folderID: parent)
+        default: true
         }
     }
 
@@ -159,6 +168,7 @@ struct RootView: View {
         case .report: ReportSheet()
         case .signIn(let prefill): ServerSignInSheet(prefill: prefill)
         case .newFolder(let parent): NameSheet(mode: .newFolder(parentID: parent))
+        case .newText(let parent): TextEditorSheet(parentID: parent)
         case .rename(let item, let folder): NameSheet(mode: .rename(item, in: folder))
         case .password(let items, let folder): PasswordSheet(items: items, folderID: folder)
         case .unlock(let item): UnlockSheet(item: item).presentationDetents([.medium])

@@ -1,3 +1,4 @@
+import Foundation
 import NucleusUI
 
 /// The web client's file types (`getFileTypeInfo`), by MIME type.
@@ -55,4 +56,9 @@ enum FileKind: Equatable {
 
 extension OrbitFile {
     var canConvert: Bool { FileKind.canConvert(mime: mimeType, status: transcodeStatus) }
+
+    /// Plain .txt files the app can rewrite. Protected or shared files are left out: a save makes a new file id, which would drop their settings.
+    var isEditableText: Bool {
+        canEdit && !protected && !shared && URL(fileURLWithPath: filename).pathExtension.lowercased() == "txt"
+    }
 }

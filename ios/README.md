@@ -20,20 +20,20 @@ This branch (`ios`) holds only the iPhone app. The web client and the server liv
   - Images and videos zoom: pinch, double-tap, and pan while zoomed. At normal size a swipe changes the file.
   - Videos have their own controls (play/pause, scrubber); tap to show or hide them.
   - Audio, PDFs, and text or code files.
+  - Plain `.txt` files are editable right in their preview: Save writes the change, and unsaved edits stop swiping and closing until saved or discarded.
   - Share or save any file, downloaded to disk first, which includes Save to Files and Save Image.
 - **Upload**
   - Photos and videos from Photos, any files, or a whole folder; a folder's tree is recreated on the server.
   - Four uploads run at a time, with speed and time left shown for each.
 - **Organize**
-  - New folder, rename, move (a folder tree that won't offer a folder's own subfolders), and delete.
+  - New folder, new text file, rename, move (a folder tree that won't offer a folder's own subfolders), and delete.
   - Select several items to move them, set a password on all of them, or delete them.
 - **Trash**: deleted items stay on the server for 30 days; put them back or delete them for good.
 - **Passwords**
   - Lock a folder or a single file.
-  - A protected folder asks for its password when opened. Changing a protected item asks for its password
-    first.
-  - A folder's password covers the folders inside it, so it's asked for once.
-  - Passwords are remembered until the app quits, as the web app does with sessionStorage.
+  - A protected folder asks for its password when opened, or when it's changed. The password covers everything
+    inside, so it's asked for once, also for search hits and links.
+  - Passwords are remembered until the app quits, as the web app does until its tab closes.
 - **Face ID locks** (iOS only)
   - Lock any folder or file with Face ID from its menu.
   - **Face ID or passcode** falls back to the iPhone passcode, or to the Orbit password if the item has one.
@@ -41,6 +41,9 @@ This branch (`ios`) holds only the iPhone app. The web client and the server liv
     locked until the phone is unlocked with its passcode.
   - A folder's lock covers everything inside it, including subfolders, search hits and thumbnails.
   - Locks stay passed until Orbit goes to the background.
+  - Face ID stands in for the Orbit password. The server only opens a protected item with its password, so that
+    is typed once on each iPhone (when the lock is set, or the first time it's opened there) and kept in the
+    keychain. It's asked for again only if someone changes it elsewhere.
   - Locks are kept per account in Orbit's settings on the server (`faceIdLocks`, set with
     `PUT/DELETE /api/orbit/settings/face-id/:itemId`), so every iPhone signed in to the account has them. The
     web ignores them: this guards against someone holding your unlocked phone, not against someone with your
@@ -157,6 +160,4 @@ Debug launch arguments:
   you leave the app, a Share Extension and a Files-app provider are planned for a later version.
 - There is no offline mode; everything comes from the server.
 - There is no drag and drop between folders. Use Move or multi-select instead.
-- A folder password protects only that folder's own contents, as on the server. A file found by search inside a
-  protected folder asks for the password when it's opened.
 - Unlock tokens for files last 6 hours. Passwords are kept only until the app quits.

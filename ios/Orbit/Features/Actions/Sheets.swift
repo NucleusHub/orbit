@@ -97,7 +97,7 @@ struct PasswordSheet: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 4)
                 NucleusSection(footer: problem.map { Text(verbatim: $0).foregroundStyle(Nucleus.danger) }
-                    ?? Text("Anyone opening it will need this password. Folders protect what's directly inside them.")) {
+                    ?? Text("Anyone opening it will need this password. A folder's password covers everything inside it.")) {
                     NucleusField("Password", text: $password, secure: true)
                     NucleusField("Confirm password", text: $confirm, secure: true)
                 }
@@ -160,7 +160,8 @@ struct UnlockSheet: View {
                 Text(verbatim: item.name)
                     .font(.system(size: 15, weight: .medium))
                     .foregroundStyle(Nucleus.secondaryText)
-                NucleusSection(footer: problem.map { Text(verbatim: $0).foregroundStyle(Nucleus.danger) }) {
+                NucleusSection(footer: problem.map { Text(verbatim: $0).foregroundStyle(Nucleus.danger) }
+                    ?? (files.hasFaceIDLock(item) ? Text("Next time, Face ID is enough on this iPhone.") : nil)) {
                     NucleusField("Password", text: $password, secure: true)
                         .onSubmit(unlock)
                 }
@@ -276,6 +277,7 @@ struct MoveSheet: View {
                     Color.clear.frame(width: 24, height: 24)
                 }
                 Image(systemName: id.map { files.sealedFolders.contains($0) } == true ? "faceid" : icon).foregroundStyle(Nucleus.accent)
+                    .frame(width: 26)
                 Text(verbatim: name).foregroundStyle(disabled ? Nucleus.secondaryText : Nucleus.primaryText).lineLimit(1)
                 if disabled { Text("Current").font(.system(size: 12)).foregroundStyle(Nucleus.secondaryText) }
                 Spacer()

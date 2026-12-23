@@ -15,6 +15,7 @@ enum Sheet: Identifiable, Hashable {
     case report
     case signIn(NucleusServer?)
     case newFolder(parentID: String?)
+    case newText(parentID: String?)
     case rename(ItemRef, in: String?)
     case password([ItemRef], in: String?)
     case unlock(ItemRef)
@@ -27,6 +28,7 @@ enum Sheet: Identifiable, Hashable {
         case .report: "report"
         case .signIn(let server): "sign-in-\(server?.origin.absoluteString ?? "")"
         case .newFolder(let parent): "new-folder-\(parent ?? "root")"
+        case .newText(let parent): "new-text-\(parent ?? "root")"
         case .rename(let item, _): "rename-\(item.id)"
         case .password(let items, _): "password-\(items.map(\.id).joined(separator: ","))"
         case .unlock(let item): "unlock-\(item.id)"

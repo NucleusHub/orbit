@@ -395,12 +395,12 @@
         }
       }
     },
-    "Anyone opening it will need this password. Folders protect what's directly inside them." : {
+    "Anyone opening it will need this password. A folder's password covers everything inside it." : {
       "localizations" : {
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Kdo to bude chtít otevřít, bude potřebovat toto heslo. Složka chrání to, co je přímo v ní."
+            "value" : "Kdo to bude chtít otevřít, bude potřebovat toto heslo. Heslo složky platí pro všechno, co je v ní."
           }
         }
       }
@@ -1015,6 +1015,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Zahodit"
+          }
+        }
+      }
+    },
+    "Discard changes?" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zahodit změny?"
           }
         }
       }
@@ -1639,6 +1649,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Nová složka"
+          }
+        }
+      }
+    },
+    "New text file" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nový textový soubor"
+          }
+        }
+      }
+    },
+    "Next time, Face ID is enough on this iPhone." : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Příště na tomto iPhonu stačí Face ID."
           }
         }
       }
@@ -2566,6 +2596,16 @@
         }
       }
     },
+    "Text" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Text"
+          }
+        }
+      }
+    },
     "Thanks for letting us know." : {
       "localizations" : {
         "cs" : {
@@ -2926,6 +2966,16 @@
         }
       }
     },
+    "Untitled" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bez názvu"
+          }
+        }
+      }
+    },
     "Up to 4." : {
       "localizations" : {
         "cs" : {
@@ -3224,6 +3274,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Vaše aplikace se přepnou při příštím otevření."
+          }
+        }
+      }
+    },
+    "Your edits to this file haven't been saved." : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Úpravy tohoto souboru nejsou uložené."
           }
         }
       }

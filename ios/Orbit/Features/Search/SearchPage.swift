@@ -58,7 +58,7 @@ struct SearchPage: View {
                 Spacer()
                 VStack(spacing: 14) {
                     NucleusEmptyState("magnifyingglass", title: "No results", message: "Nothing matches “\(query)”.")
-                    Button("Clear") { query = "" }.buttonStyle(NucleusSecondaryButtonStyle()).fixedSize()
+                    Button { query = "" } label: { Text("Clear").padding(.horizontal, 32) }.buttonStyle(NucleusSecondaryButtonStyle()).fixedSize()
                 }
                 Spacer()
                 Spacer()

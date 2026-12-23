@@ -44,6 +44,40 @@ final class UploadQueueTests: XCTestCase {
         XCTAssertEqual(store.listing(nil)?.files.count, 7)
     }
 
+    func testSigningOutDropsFilesStillBeingCopied() async throws {
+        let store = FilesStore(service: SampleFiles(seeded: false))
+        try await store.load(nil)
+        let queue = UploadQueue(store: store, doneLinger: .milliseconds(50))
+        queue.enqueue([try temp("late.txt")], into: nil)
+        queue.cancelAll()
+        await waitUntil { !queue.isPreparing }
+        XCTAssertTrue(queue.items.isEmpty)
+        XCTAssertEqual(store.listing(nil)?.files.count, 0)
+    }
+
+    func testPreparingLastsUntilEveryBatchIsDone() async throws {
+        let store = FilesStore(service: SampleFiles(seeded: false))
+        let queue = UploadQueue(store: store, doneLinger: .milliseconds(50))
+        queue.enqueue([try temp("a.bin")], into: nil)
+        queue.enqueue(try (0..<40).map { try temp("b\($0).bin", bytes: 200_000) }, into: nil)
+        await waitUntil { queue.items.contains { $0.filename == "a.bin" } || store.listing(nil)?.files.contains { $0.filename == "a.bin" } == true }
+        await waitUntil { !queue.isPreparing }
+        let seen = queue.items.count + (store.listing(nil)?.files.count ?? 0)
+        XCTAssertGreaterThanOrEqual(seen, 41)
+    }
+
+    func testLeftoversFromAKilledAppAreRemoved() throws {
+        let tmp = FileManager.default.temporaryDirectory.appending(path: "leftovers-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        for name in ["uploads/x/a.bin", "share/y/b.bin", "upload-1", "download-2", "keep.txt"] {
+            let url = tmp.appending(path: name)
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data([1]).write(to: url)
+        }
+        UploadQueue.removeLeftovers(in: tmp)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: tmp.path), ["keep.txt"])
+    }
+
     func testFailureStaysWithMessage() async throws {
         let store = FilesStore(service: SampleFiles(seeded: false))
         let queue = UploadQueue(store: store, doneLinger: .milliseconds(50))
