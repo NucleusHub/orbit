@@ -11,6 +11,7 @@ struct OrbitApp: App {
     @State private var uploads: UploadQueue
 
     init() {
+        UploadQueue.removeLeftovers()
         let preferences = Preferences()
         DebugLaunch.prepare(preferences: preferences)
         let auth = NucleusID()

@@ -62,7 +62,6 @@ struct FolderPage: View {
             }
             if faceLocked { await unlockFaceID() } else { await load() }
         }
-        .onAppear { if listing != nil { Task { await files.refresh(folderID) } } }
         .onChange(of: faceLocked) { _, locked in if locked { selection = nil } }
         .task(id: files.needsPolling(folderID) && !faceLocked) {
             // Conversions only report progress through listings, so the web polls every 3 s too.
@@ -72,7 +71,7 @@ struct FolderPage: View {
                 await files.refresh(folderID)
             }
         }
-        .photosPicker(isPresented: $pickingPhotos, selection: $photoItems, matching: .any(of: [.images, .videos]), photoLibrary: .shared())
+        .photosPicker(isPresented: $pickingPhotos, selection: $photoItems, matching: .any(of: [.images, .videos]), preferredItemEncoding: .current, photoLibrary: .shared())
         .onChange(of: photoItems) { _, items in
             guard !items.isEmpty else { return }
             photoItems = []
@@ -136,6 +135,7 @@ struct FolderPage: View {
             Button { importingFolder = true } label: { Label("Upload a folder", systemImage: "folder.badge.plus") }
             Divider()
             Button { navigator.present(.newFolder(parentID: folderID)) } label: { Label("New folder", systemImage: "folder.badge.plus") }
+            Button { navigator.present(.newText(parentID: folderID)) } label: { Label("New text file", systemImage: "doc.text") }
         } label: {
             GlassCircleLabel("plus", tint: Nucleus.accent)
         }
@@ -168,7 +168,7 @@ struct FolderPage: View {
             Spacer()
             VStack(spacing: 16) {
                 NucleusEmptyState("faceid", title: "Locked with Face ID", message: faceIDProblem.map { LocalizedStringKey($0) } ?? "Unlock to see what's inside.")
-                Button { Task { await unlockFaceID() } } label: { Label("Unlock with Face ID", systemImage: "faceid") }
+                Button { Task { await unlockFaceID() } } label: { Label("Unlock with Face ID", systemImage: "faceid").padding(.horizontal, 24) }
                     .buttonStyle(NucleusPrimaryButtonStyle())
                     .fixedSize()
             }
@@ -194,8 +194,10 @@ struct FolderPage: View {
             VStack(spacing: 16) {
                 NucleusEmptyState(locked ? "lock.fill" : "exclamationmark.triangle", title: locked ? "Folder is protected" : "Couldn't load this folder",
                                   message: LocalizedStringKey(problem))
-                Button(locked ? "Unlock" : "Try again") {
+                Button {
                     if locked { askPassword() } else { Task { await load() } }
+                } label: {
+                    Text(locked ? LocalizedStringKey("Unlock") : "Try again").padding(.horizontal, 24)
                 }
                     .buttonStyle(NucleusSecondaryButtonStyle())
                     .fixedSize()
@@ -213,9 +215,9 @@ struct FolderPage: View {
         VStack(spacing: 18) {
             NucleusEmptyState("tray", title: "This folder is empty", message: "Upload photos or files, or create a folder.")
             HStack(spacing: 10) {
-                Button { pickingPhotos = true } label: { Label("Upload", systemImage: "arrow.up") }
+                Button { pickingPhotos = true } label: { Label("Upload", systemImage: "arrow.up").padding(.horizontal, 20) }
                     .buttonStyle(NucleusPrimaryButtonStyle())
-                Button { navigator.present(.newFolder(parentID: folderID)) } label: { Label("New folder", systemImage: "folder.badge.plus") }
+                Button { navigator.present(.newFolder(parentID: folderID)) } label: { Label("New folder", systemImage: "folder.badge.plus").padding(.horizontal, 20) }
                     .buttonStyle(NucleusSecondaryButtonStyle())
             }
             .fixedSize()

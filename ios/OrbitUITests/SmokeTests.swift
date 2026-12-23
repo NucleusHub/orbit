@@ -72,20 +72,29 @@ final class SmokeTests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'Synced'")).firstMatch.waitForExistence(timeout: 5))
     }
 
-    func testSearchHitInProtectedFolderAsksToUnlock() {
+    func testOnePasswordOpensEverySubfolder() {
+        tapText("Work")
+        app.typePassword("orbit")
+        for (folder, file) in [("Reports", "Q3 report.pdf"), ("Reviews", "Review notes.txt")] {
+            tapText(folder)
+            XCTAssertTrue(app.staticTexts[file].waitForExistence(timeout: 5), "\(folder) didn't open")
+            XCTAssertFalse(app.secureTextFields.firstMatch.exists, "\(folder) asked for the password again")
+            app.buttons["Back"].firstMatch.tap()
+        }
+    }
+
+    func testSearchHitInProtectedFolderAsksOnce() {
         app.buttons["Search"].firstMatch.tap()
-        app.typeText("contract")
-        tapText("Contract.pdf")
-        let unlock = app.buttons["Unlock"].firstMatch
-        XCTAssertTrue(unlock.waitForExistence(timeout: 5))
-        unlock.tap()
-        let field = app.secureTextFields.firstMatch
-        XCTAssertTrue(field.waitForExistence(timeout: 5))
-        field.tap()
-        field.typeText("orbit")
-        app.buttons["Unlock"].firstMatch.tap()
+        app.typeText("re")
+        tapText("Q3 report.pdf")
+        app.typePassword("orbit")
         XCTAssertTrue(app.buttons["Share or save"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.staticTexts["This file is in a protected folder."].exists)
+        // The search field behind the preview has one too.
+        app.buttons.matching(identifier: "Close").allElementsBoundByIndex.last!.tap()
+        tapText("Review notes.txt")
+        XCTAssertTrue(app.buttons["Share or save"].waitForExistence(timeout: 5), "another hit in the same folder")
+        XCTAssertFalse(app.secureTextFields.firstMatch.exists, "the same password was asked for again")
     }
 
     func testDragFileOntoFolder() {
@@ -164,11 +173,8 @@ final class FaceIDTests: XCTestCase {
         XCTAssertTrue(work.waitForExistence(timeout: 8))
         work.tap()
         // The first time on this device the server still needs the password once.
-        let field = app.secureTextFields.firstMatch
-        XCTAssertTrue(field.waitForExistence(timeout: 5))
-        field.tap()
-        field.typeText("orbit")
-        app.buttons["Unlock"].firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["Next time, Face ID is enough on this iPhone."].waitForExistence(timeout: 5))
+        app.typePassword("orbit")
         XCTAssertTrue(app.staticTexts["Contract.pdf"].waitForExistence(timeout: 5))
 
         XCUIDevice.shared.press(.home)
@@ -179,6 +185,28 @@ final class FaceIDTests: XCTestCase {
         unlock.tap()
         XCTAssertTrue(app.staticTexts["Contract.pdf"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.secureTextFields.firstMatch.exists, "Face ID stood in for the password")
+        app.staticTexts["Reports"].firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["Q3 report.pdf"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.secureTextFields.firstMatch.exists, "a subfolder asked for the password after Face ID")
+    }
+
+    func testLockingAProtectedFolderNeedsOnlyFaceIDLater() {
+        let app = launch(faceID: "pass")
+        let work = app.staticTexts["Work"].firstMatch
+        XCTAssertTrue(work.waitForExistence(timeout: 8))
+        work.press(forDuration: 1.2)
+        app.buttons["Lock with Face ID"].tap()
+        app.buttons["Face ID only"].tap()
+        app.typePassword("orbit")
+        XCTAssertTrue(app.staticTexts["Locked with Face ID"].waitForExistence(timeout: 5))
+
+        XCUIDevice.shared.press(.home)
+        sleep(2)
+        app.activate()
+        XCTAssertTrue(work.waitForExistence(timeout: 5))
+        work.tap()
+        XCTAssertTrue(app.staticTexts["Contract.pdf"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.secureTextFields.firstMatch.exists, "it asked for the password after Face ID")
     }
 
     func testLockFromMenu() {
@@ -189,5 +217,16 @@ final class FaceIDTests: XCTestCase {
         app.buttons["Lock with Face ID"].tap()
         app.buttons["Face ID only"].tap()
         XCTAssertTrue(app.staticTexts["Locked with Face ID"].waitForExistence(timeout: 3))
+    }
+}
+
+private extension XCUIApplication {
+    /// Fills in the password prompt.
+    func typePassword(_ password: String) {
+        let field = secureTextFields.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 5), "no password prompt")
+        field.tap()
+        field.typeText(password)
+        buttons["Unlock"].firstMatch.tap()
     }
 }

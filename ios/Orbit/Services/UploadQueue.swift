@@ -34,7 +34,10 @@ struct UploadItem: Identifiable, Equatable {
 final class UploadQueue {
     private(set) var items: [UploadItem] = []
     /// Copying picked files or creating a folder upload's folders.
-    private(set) var isPreparing = false
+    var isPreparing: Bool { preparing > 0 }
+    private var preparing = 0
+    /// Bumped on sign-out, so files still being prepared are dropped.
+    @ObservationIgnored private var epoch = 0
     private let store: FilesStore
     private let maxConcurrent: Int
     private let doneLinger: Duration
@@ -49,28 +52,52 @@ final class UploadQueue {
 
     nonisolated static var inbox: URL { FileManager.default.temporaryDirectory.appending(path: "uploads") }
 
+    /// Copies and request bodies a killed app left behind; only call before anything uploads or downloads.
+    nonisolated static func removeLeftovers(in tmp: URL = FileManager.default.temporaryDirectory) {
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: tmp.path)) ?? []
+        for name in names where name == "uploads" || name == "share" || ["upload-", "download-", "text-"].contains(where: name.hasPrefix) {
+            try? FileManager.default.removeItem(at: tmp.appending(path: name))
+        }
+    }
+
     // MARK: Adding
 
     func enqueue(_ urls: [URL], into folderID: String?) {
-        isPreparing = true
+        preparing += 1
+        let started = epoch
         Task {
-            defer { isPreparing = false }
-            for url in urls {
-                do { add(try Self.copy(url), into: folderID) } catch { failed(url.lastPathComponent, error) }
+            defer { preparing -= 1 }
+            for url in urls where started == epoch {
+                // Off the main thread: a large file takes a while to copy.
+                let result = await Task.detached(operation: { Result { try Self.copy(url) } }).value
+                guard started == epoch else { return discard(try? result.get()) }
+                switch result {
+                case .success(let copy): add(copy, into: folderID)
+                case .failure(let error): failed(url.lastPathComponent, error)
+                }
             }
         }
     }
 
     func enqueuePhotos(_ picks: [PhotosPickerItem], into folderID: String?) {
-        isPreparing = true
+        preparing += 1
+        let started = epoch
         Task {
-            defer { isPreparing = false }
-            for pick in picks {
-                do {
-                    guard let media = try await pick.loadTransferable(type: PickedMedia.self) else { continue }
-                    add(media.url, into: folderID)
-                } catch {
-                    failed(String(localized: "Photo"), error)
+            defer { preparing -= 1 }
+            // Copied out in parallel; each starts uploading as soon as it's on disk.
+            await withTaskGroup(of: Result<URL, Error>?.self) { group in
+                for pick in picks {
+                    group.addTask {
+                        do { return try await pick.loadTransferable(type: PickedMedia.self).map { .success($0.url) } } catch { return .failure(error) }
+                    }
+                }
+                for await result in group {
+                    guard started == epoch else { discard(try? result?.get()); continue }
+                    switch result {
+                    case .success(let url): add(url, into: folderID)
+                    case .failure(let error): failed(String(localized: "Photo"), error)
+                    case nil: break
+                    }
                 }
             }
         }
@@ -78,16 +105,18 @@ final class UploadQueue {
 
     /// Recreates the folder's tree on the server, shallowest first, then uploads each file into its folder.
     func enqueueFolder(_ root: URL, into folderID: String?) {
-        isPreparing = true
+        preparing += 1
+        let started = epoch
         Task {
-            defer { isPreparing = false }
+            defer { preparing -= 1 }
             let scoped = root.startAccessingSecurityScopedResource()
             var copies: [(URL, [String])] = []
             let plan: FolderUploadPlan
             do {
                 let found = Self.files(in: root)
                 plan = FolderUploadPlan(root: root, files: found)
-                for file in found { copies.append((try Self.copy(file), plan.folderPath(for: file))) }
+                let copied = try await Task.detached(operation: { try found.map { try Self.copy($0) } }).value
+                copies = zip(copied, found).map { ($0, plan.folderPath(for: $1)) }
             } catch {
                 if scoped { root.stopAccessingSecurityScopedResource() }
                 failed(root.lastPathComponent, error)
@@ -96,7 +125,7 @@ final class UploadQueue {
             if scoped { root.stopAccessingSecurityScopedResource() }
             var ids: [[String]: String] = [:]
             do {
-                for path in plan.folders {
+                for path in plan.folders where started == epoch {
                     let parent = path.count == 1 ? folderID : ids[Array(path.dropLast())]
                     ids[path] = try await store.service.createFolder(name: path.last!, parentID: parent).id
                 }
@@ -104,13 +133,16 @@ final class UploadQueue {
                 failed(root.lastPathComponent, error)
                 return
             }
+            guard started == epoch else { return copies.forEach { discard($0.0) } }
             await store.refresh(folderID)
+            guard started == epoch else { return copies.forEach { discard($0.0) } }
             for (copy, path) in copies { add(copy, into: ids[path] ?? folderID) }
         }
     }
 
     /// Signing out: nothing more goes to that account.
     func cancelAll() {
+        epoch += 1
         for task in tasks.values { task.cancel() }
         tasks = [:]
         for item in items { try? FileManager.default.removeItem(at: item.source.deletingLastPathComponent()) }
@@ -123,6 +155,10 @@ final class UploadQueue {
         if let item = items.first(where: { $0.id == id }) { try? FileManager.default.removeItem(at: item.source.deletingLastPathComponent()) }
         items.removeAll { $0.id == id }
         pump()
+    }
+
+    private func discard(_ copy: URL?) {
+        if let copy { try? FileManager.default.removeItem(at: copy.deletingLastPathComponent()) }
     }
 
     // MARK: Running
@@ -147,8 +183,13 @@ final class UploadQueue {
     }
 
     private func run(_ item: UploadItem) async {
-        let background = UIApplication.shared.beginBackgroundTask(withName: "upload \(item.filename)")
-        defer { UIApplication.shared.endBackgroundTask(background) }
+        var background = UIBackgroundTaskIdentifier.invalid
+        // Without an expiration handler iOS kills the app when the grace period runs out.
+        background = UIApplication.shared.beginBackgroundTask(withName: "upload \(item.filename)") {
+            UIApplication.shared.endBackgroundTask(background)
+            background = .invalid
+        }
+        defer { if background != .invalid { UIApplication.shared.endBackgroundTask(background) } }
         let mime = UTType(filenameExtension: item.source.pathExtension)?.preferredMIMEType ?? "application/octet-stream"
         do {
             _ = try await store.service.upload(item.source, filename: item.filename, mimeType: mime, folderID: item.folderID) { [weak self] sent, total in

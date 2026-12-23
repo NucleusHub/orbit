@@ -250,8 +250,8 @@ final class NucleusID: NSObject {
         defer { refreshing = nil }
         do {
             let next = try await task.value
-            // Signed out while this was in flight: don't put a session back.
-            guard session != nil else { throw Failure.signedOut }
+            // Signed out (or in again) while this was in flight: don't put the old session back.
+            guard session?.refreshToken == current.refreshToken else { throw Failure.signedOut }
             next.save()
             session = next
             return next

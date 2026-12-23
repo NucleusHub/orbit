@@ -135,7 +135,8 @@ struct FolderTile: View {
                 .foregroundStyle(Nucleus.primaryText)
                 .lineLimit(2)
                 .multilineTextAlignment(.leading)
-            Spacer(minLength: 0)
+                // Takes the width itself; a Spacer beside it would split the room and wrap short names.
+                .frame(maxWidth: .infinity, alignment: .leading)
             if selecting, folder.canEdit { SelectMark(selected: selected) }
         }
         .padding(12)

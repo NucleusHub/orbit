@@ -191,14 +191,20 @@ final class Uploader: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
         let box = TaskBox()
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
-                let task = session.uploadTask(with: request, fromFile: file) { data, response, error in
+                var id = 0
+                // With a completion handler the delegate isn't told the task finished, so drop the handler here.
+                let task = session.uploadTask(with: request, fromFile: file) { [self] data, response, error in
+                    _ = lock.withLock { handlers.removeValue(forKey: id) }
                     if let error { continuation.resume(throwing: error); return }
                     guard let http = response as? HTTPURLResponse else { continuation.resume(throwing: URLError(.badServerResponse)); return }
                     continuation.resume(returning: (data ?? Data(), http))
                 }
+                id = task.taskIdentifier
                 lock.withLock { handlers[task.taskIdentifier] = progress }
                 box.task = task
                 task.resume()
+                // Cancelled before the box had the task.
+                if Task.isCancelled { task.cancel() }
             }
         } onCancel: {
             box.task?.cancel()
@@ -208,10 +214,6 @@ final class Uploader: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
     func urlSession(_ session: URLSession, task: URLSessionTask, didSendBodyData bytesSent: Int64, totalBytesSent: Int64, totalBytesExpectedToSend: Int64) {
         let handler = lock.withLock { handlers[task.taskIdentifier] }
         handler?(totalBytesSent, totalBytesExpectedToSend)
-    }
-
-    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
-        _ = lock.withLock { handlers.removeValue(forKey: task.taskIdentifier) }
     }
 }
 

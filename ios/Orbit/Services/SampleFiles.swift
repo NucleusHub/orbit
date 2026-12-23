@@ -19,6 +19,8 @@ final class SampleFiles: FilesService, @unchecked Sendable {
     private var current = OrbitSettings(transcodeVideos: true, convertImages: true)
     /// Makes `settings()` fail, to test that locks fail closed.
     var failSettings = false
+    /// Makes every request fail, as without a connection.
+    var offline = false
     /// Simulated network time per request.
     var delay: Duration = .zero
     private var nextID = 0
@@ -34,8 +36,8 @@ final class SampleFiles: FilesService, @unchecked Sendable {
         return try lock.withLock {
             var crumbs: [Breadcrumb] = []
             if let folderID {
-                guard let f = folders[folderID] else { throw OrbitError.notFound }
-                if let pw = f.password, pw != password { throw OrbitError.folderLocked }
+                guard folders[folderID] != nil else { throw OrbitError.notFound }
+                if let pw = folderLock(folderID), pw != password { throw OrbitError.folderLocked }
                 var at: String? = folderID
                 while let id = at, let node = folders[id] {
                     crumbs.insert(Breadcrumb(id: id, name: node.folder.name), at: 0)
@@ -43,7 +45,7 @@ final class SampleFiles: FilesService, @unchecked Sendable {
                 }
             }
             advanceTranscodes()
-            let unlocked = folderID.flatMap { folders[$0]?.password } != nil
+            let unlocked = folderLock(folderID) != nil
             let subfolders = folders.values.filter { $0.folder.parentId == folderID }.map(serialize)
                 .sorted { ($0.isGroupRoot ? 0 : 1, $0.name.lowercased()) < ($1.isGroupRoot ? 0 : 1, $1.name.lowercased()) }
             let files = items.values.filter { $0.file.folderId == folderID }.map { serialize($0, token: unlocked) }
@@ -57,7 +59,7 @@ final class SampleFiles: FilesService, @unchecked Sendable {
         return lock.withLock {
             let q = query.lowercased()
             let fs = folders.values.filter { $0.folder.name.lowercased().contains(q) }.map(serialize).sorted { $0.name < $1.name }
-            let files = items.values.filter { $0.file.filename.lowercased().contains(q) }.map { serialize($0, token: false) }
+            let files = items.values.filter { $0.file.filename.lowercased().contains(q) }.map { serialize($0, token: false, closed: folderLock($0.file.folderId) != nil) }
                 .sorted { $0.createdAt > $1.createdAt }
             return Listing(folders: fs, files: files)
         }
@@ -252,6 +254,7 @@ final class SampleFiles: FilesService, @unchecked Sendable {
 
     private func pause() async throws {
         if delay > .zero { try await Task.sleep(for: delay) }
+        if offline { throw URLError(.notConnectedToInternet) }
     }
 
     private func editFile(_ id: String, _ change: (inout Item) -> Void) async throws -> OrbitFile {
@@ -265,10 +268,18 @@ final class SampleFiles: FilesService, @unchecked Sendable {
         }
     }
 
-    /// `resolveLock`: the file's own password, else its immediate folder's.
-    private func lockPassword(_ item: Item) -> String? {
-        item.password ?? item.file.folderId.flatMap { folders[$0]?.password }
+    /// `folderLock`: a folder's own password, else the nearest one above it.
+    private func folderLock(_ folderID: String?) -> String? {
+        var at = folderID
+        while let id = at, let node = folders[id] {
+            if let password = node.password { return password }
+            at = node.folder.parentId
+        }
+        return nil
     }
+
+    /// `fileLock`: the file's own password, else its folder's.
+    private func lockPassword(_ item: Item) -> String? { item.password ?? folderLock(item.file.folderId) }
 
     private func rawURL(_ id: String, token: Bool) -> String { "/api/orbit/files/\(id)/raw" + (token ? "?t=sample" : "") }
 
@@ -278,10 +289,11 @@ final class SampleFiles: FilesService, @unchecked Sendable {
         return out
     }
 
-    private func serialize(_ item: Item, token: Bool) -> OrbitFile {
+    /// `closed`: found by searching, inside a folder whose password wasn't given.
+    private func serialize(_ item: Item, token: Bool, closed: Bool = false) -> OrbitFile {
         var out = item.file
-        out.protected = item.password != nil
-        out.url = item.password != nil ? nil : rawURL(out.id, token: token && lockPassword(item) != nil)
+        out.protected = item.password != nil || closed
+        out.url = out.protected ? nil : rawURL(out.id, token: token && lockPassword(item) != nil)
         return out
     }
 
@@ -332,6 +344,8 @@ final class SampleFiles: FilesService, @unchecked Sendable {
         let documents = folder("Documents")
         let invoices = folder("Invoices", in: documents)
         let work = folder("Work", password: "orbit")
+        let reports = folder("Reports", in: work)
+        let reviews = folder("Reviews", in: work)
         _ = folder("Music")
 
         file("Lake at dawn.jpg", "image/jpeg", in: nil, ago: 0.2, data: Self.image(0x4F46E5, 0x22D3EE))
@@ -347,6 +361,8 @@ final class SampleFiles: FilesService, @unchecked Sendable {
         file("config.json", "application/json", in: documents, ago: 300, data: Data(#"{ "theme": "midnight", "sync": true }"#.utf8))
         file("Contract.pdf", "application/pdf", in: work, ago: 12, data: Self.pdf("Contract"))
         file("Salaries.csv", "text/csv", in: work, ago: 14, data: Data("name,amount\nHonza,1\n".utf8))
+        file("Q3 report.pdf", "application/pdf", in: reports, ago: 100, data: Self.pdf("Q3 report"))
+        file("Review notes.txt", "text/plain", in: reviews, ago: 110, data: Data("Ask about the office.\n".utf8))
         file("Passport.jpg", "image/jpeg", in: documents, ago: 400, data: Self.image(0x334155, 0x94A3B8), password: "orbit")
         file("Holiday plan.txt", "text/plain", in: family, ago: 3, data: Data("Pack the tent.\n".utf8), shared: true)
         file("Grandma.jpg", "image/jpeg", in: family, ago: 90, data: Self.image(0xE11D48, 0xFBBF24), shared: true)

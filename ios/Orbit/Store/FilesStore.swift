@@ -25,12 +25,14 @@ final class FilesStore {
     let authenticator: Authenticator
     /// Locks passed with Face ID (or their fallback) since the app last went to the background.
     private(set) var faceIDPassed: Set<String> = []
-    /// Folder id -> parent id (nil at the root), from listings and the full tree, to find inherited locks.
+    /// Folder (or unlocked file) id -> parent id (nil at the root), from listings and the full tree, to find inherited locks.
     private var parents: [String: String?] = [:]
+    /// Folders with a password of their own, from the same places.
+    @ObservationIgnored private var withPassword: Set<String> = []
     @ObservationIgnored private var treeLoadedAt: Date?
 
-    @ObservationIgnored private var folderPasswords: [String: String] = [:]
-    @ObservationIgnored private var verifiedFolders: Set<String> = []
+    /// Given this session, by the id of the folder or file that has the password.
+    @ObservationIgnored private var passwords: [String: String] = [:]
     /// Files whose plain URL the server refused (a search hit inside a protected folder).
     private var forbidden: Set<String> = []
 
@@ -50,27 +52,31 @@ final class FilesStore {
 
     /// Throws `.folderLocked` when the folder wants a password this session doesn't have.
     func load(_ folderID: String?) async throws {
-        try await requireLocks()
-        // Face ID passed for this folder: its saved password stands in for typing it.
-        var fromVault = false
-        if let folderID, folderPasswords[folderID] == nil, canUseVault(folderID: folderID), let saved = vault.password(for: folderID) {
-            folderPasswords[folderID] = saved
-            verifiedFolders.insert(folderID)
-            fromVault = true
+        if folderID == nil, settings == nil {
+            // The root never needs a saved password, so its listing and the locks can come in together.
+            async let fetchedSettings = service.settings()
+            async let root = service.browse(nil, password: nil)
+            let (s, listing) = try await (fetchedSettings, root)
+            if settings == nil { settings = s }
+            learn(listing, in: nil)
+            listings[Self.key(nil)] = listing
+            return
         }
+        try await requireLocks()
+        await locate(folderID)
+        let known = password(for: folderID)
         do {
-            let listing = try await service.browse(folderID, password: folderID.flatMap { folderPasswords[$0] })
+            let listing = try await service.browse(folderID, password: known)
             learn(listing, in: folderID)
             listings[Self.key(folderID)] = listing
+            // An outer folder's password opened it: kept for this one too if it has the same password, or a Face ID lock.
+            if let known, let folderID, passwords[folderID] != known, withPassword.contains(folderID) || faceIDLock(for: folderID) != nil {
+                remember(known, for: folderID)
+            }
         } catch OrbitError.folderLocked {
-            // A saved password the server no longer takes (changed elsewhere) is dropped.
-            if fromVault, let folderID { vault.remove(folderID) }
             // The password changed elsewhere: what it protected mustn't stay on screen.
             listings[Self.key(folderID)] = nil
-            if let folderID {
-                folderPasswords[folderID] = nil
-                verifiedFolders.remove(folderID)
-            }
+            if let folderID, forgetPassword(of: folderID) { return try await load(folderID) }
             throw OrbitError.folderLocked
         }
     }
@@ -85,12 +91,10 @@ final class FilesStore {
     func open(folderID: String, password: String) async throws {
         do {
             let listing = try await service.browse(folderID, password: password)
-            folderPasswords[folderID] = password
-            verifiedFolders.insert(folderID)
             learn(listing, in: folderID)
+            keep(password, of: await passwordHolder(of: folderID) ?? folderID, for: folderID)
             listings[Self.key(folderID)] = listing
             passRelaxedLocks(folderID: folderID)
-            if !lockChain(folderID: folderID).isEmpty { vault.save(password, for: folderID) }
         } catch OrbitError.folderLocked {
             throw OrbitError.wrongPassword
         }
@@ -157,40 +161,31 @@ final class FilesStore {
         return file.url
     }
 
-    func data(for file: OrbitFile) async throws -> Data {
-        guard let url = resolvedURL(for: file) else { throw OrbitError.forbidden }
-        do {
-            return try await service.data(at: url)
-        } catch OrbitError.forbidden {
-            forbidden.insert(file.id)
-            unlockedURLs[file.id] = nil
-            throw OrbitError.forbidden
+    func data(for file: OrbitFile) async throws -> Data { try await reading(file, service.data) }
+
+    /// Reads through a file's URL. A missing or refused one gets another try with a password already given.
+    private func reading<T>(_ file: OrbitFile, _ read: (String) async throws -> T) async throws -> T {
+        if let url = resolvedURL(for: file) {
+            do { return try await read(url) } catch OrbitError.forbidden {
+                forbidden.insert(file.id)
+                unlockedURLs[file.id] = nil
+            }
         }
+        guard try await autoUnlock(.file(file)), let url = resolvedURL(for: file) else { throw OrbitError.forbidden }
+        return try await read(url)
+    }
+
+    /// Reached through a folder this session opened and without a password of its own: fine to keep a copy on disk.
+    func isOpenlyListed(_ file: OrbitFile) -> Bool {
+        !file.protected && !forbidden.contains(file.id) && listing(file.folderId)?.files.contains { $0.id == file.id } == true
     }
 
     /// Whether a stream will open; a refused one goes through the unlock prompt.
-    func probe(_ file: OrbitFile) async throws {
-        guard let url = resolvedURL(for: file) else { throw OrbitError.forbidden }
-        do {
-            try await service.probe(at: url)
-        } catch OrbitError.forbidden {
-            forbidden.insert(file.id)
-            unlockedURLs[file.id] = nil
-            throw OrbitError.forbidden
-        }
-    }
+    func probe(_ file: OrbitFile) async throws { try await reading(file, service.probe) }
 
     /// The file on disk under its own name, for the share sheet.
     func download(_ file: OrbitFile) async throws -> URL {
-        guard let url = resolvedURL(for: file) else { throw OrbitError.forbidden }
-        let temp: URL
-        do {
-            temp = try await service.download(at: url)
-        } catch OrbitError.forbidden {
-            forbidden.insert(file.id)
-            unlockedURLs[file.id] = nil
-            throw OrbitError.forbidden
-        }
+        let temp = try await reading(file, service.download)
         let dir = FileManager.default.temporaryDirectory.appending(path: "share/\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let out = dir.appending(path: file.filename)
@@ -202,7 +197,13 @@ final class FilesStore {
         unlockedURLs[file.id] = try await service.unlockFile(file.id, password: password)
         forbidden.remove(file.id)
         passRelaxedLocks(file: file)
-        if !lockChain(.file(file)).isEmpty { vault.save(password, for: file.id) }
+        let id = located(.file(file))
+        guard password != self.password(for: id) else { return }
+        // A search hit without a password of its own asks for its folder's.
+        var holder = id
+        if let folderID = file.folderId, let above = await passwordHolder(of: folderID),
+           (try? await service.verifyFolder(above, password: password)) != nil { holder = above }
+        keep(password, of: holder, for: id)
     }
 
     /// The password gate before editing a protected item (`withAuth` on the web).
@@ -210,15 +211,7 @@ final class FilesStore {
         guard item.isProtected else { return false }
         switch item {
         case .file(let f): return unlockedURLs[f.id] == nil
-        case .folder(let f):
-            if verifiedFolders.contains(f.id) { return false }
-            if canUseVault(folderID: f.id), let saved = vault.password(for: f.id) {
-                // Face ID passed and the password is saved: no prompt for edits either.
-                folderPasswords[f.id] = saved
-                verifiedFolders.insert(f.id)
-                return false
-            }
-            return true
+        case .folder(let f): return ownPassword(f.id) == nil
         }
     }
 
@@ -227,8 +220,7 @@ final class FilesStore {
         case .file(let f): try await unlock(f, password: password)
         case .folder(let f):
             try await service.verifyFolder(f.id, password: password)
-            verifiedFolders.insert(f.id)
-            folderPasswords[f.id] = password
+            remember(password, for: f.id)
         }
     }
 
@@ -241,13 +233,14 @@ final class FilesStore {
         lastSynced = nil
         unlockedURLs = [:]
         forbidden = []
-        folderPasswords = [:]
-        verifiedFolders = []
+        passwords = [:]
         faceIDPassed = []
         parents = [:]
+        withPassword = []
         treeLoadedAt = nil
         vault.removeAll()
         ThumbnailCache.shared.clear()
+        PreviewImageCache.shared.clear()
     }
 
     // MARK: Face ID locks
@@ -261,8 +254,10 @@ final class FilesStore {
 
     /// A folder reached without its parents (a deep link, a search hit) learns them before its lock is checked.
     func ensureKnown(_ folderID: String?) async throws {
+        // The root can't be locked; its load fetches the locks alongside the listing.
+        guard let folderID else { return }
         try await requireLocks()
-        guard let folderID, parents[folderID] == nil, settings?.faceIdLocks.isEmpty == false else { return }
+        guard parents[folderID] == nil, settings?.faceIdLocks.isEmpty == false else { return }
         try await loadTreeOrThrow()
     }
 
@@ -271,10 +266,8 @@ final class FilesStore {
 
     private func loadTreeOrThrow() async throws {
         let all = try await service.allFolders()
-        for f in all {
-            parents[f.id] = .some(f.parentId)
-            names[f.id] = f.name
-        }
+        learn(all)
+        for f in all { names[f.id] = f.name }
         treeLoadedAt = Date()
     }
 
@@ -283,22 +276,30 @@ final class FilesStore {
     func folderName(_ id: String) -> String? { folder(id)?.name ?? names[id] }
 
     private func learn(_ listing: Listing, in folderID: String?) {
-        for f in listing.folders { parents[f.id] = .some(f.parentId) }
+        learn(listing.folders)
         for (i, crumb) in listing.breadcrumbs.enumerated() { parents[crumb.id] = .some(i == 0 ? nil : listing.breadcrumbs[i - 1].id) }
     }
 
-    /// The locked ids above (and including) a folder, innermost first.
-    private func lockChain(folderID: String?) -> [String] {
+    private func learn(_ folders: [OrbitFolder]) {
+        for f in folders {
+            parents[f.id] = .some(f.parentId)
+            if f.protected { withPassword.insert(f.id) } else { withPassword.remove(f.id) }
+        }
+    }
+
+    /// This id and the known folders above it, innermost first.
+    private func path(_ id: String?) -> [String] {
         var out: [String] = []
-        var at = folderID
-        var seen: Set<String> = []
-        while let id = at, seen.insert(id).inserted {
-            if faceIDLock(for: id) != nil { out.append(id) }
-            guard let parent = parents[id] else { break }
-            at = parent
+        var at = id
+        while let id = at, !out.contains(id) {
+            out.append(id)
+            at = parents[id] ?? nil
         }
         return out
     }
+
+    /// The locked ids above (and including) a folder, innermost first.
+    private func lockChain(folderID: String?) -> [String] { path(folderID).filter { faceIDLock(for: $0) != nil } }
 
     private func lockChain(_ item: ItemRef) -> [String] {
         switch item {
@@ -309,6 +310,9 @@ final class FilesStore {
 
     private func pending(_ chain: [String]) -> [String] { chain.filter { !faceIDPassed.contains($0) } }
 
+    /// Behind a Face ID lock, whether or not it's been passed.
+    func hasFaceIDLock(folderID: String?) -> Bool { !lockChain(folderID: folderID).isEmpty }
+    func hasFaceIDLock(_ item: ItemRef) -> Bool { !lockChain(item).isEmpty }
     func isFaceIDLocked(folderID: String?) -> Bool { !pending(lockChain(folderID: folderID)).isEmpty }
     func isFaceIDLocked(_ item: ItemRef) -> Bool { !pending(lockChain(item)).isEmpty }
     /// The item's own lock (not an inherited one), for its badge and menu.
@@ -346,10 +350,57 @@ final class FilesStore {
         for key in listings.keys where key != "root" && isFaceIDLocked(folderID: key) { listings[key] = nil }
         for id in unlockedURLs.keys where faceIDLock(for: id) != nil { unlockedURLs[id] = nil }
         // Passwords behind a lock come back from the vault only through Face ID.
-        for id in folderPasswords.keys where !lockChain(folderID: id).isEmpty {
-            folderPasswords[id] = nil
-            verifiedFolders.remove(id)
+        for (id, password) in passwords where !lockChain(folderID: id).isEmpty {
+            vault.save(password, for: id)
+            passwords[id] = nil
         }
+    }
+
+    // MARK: Passwords
+
+    /// An item's own password: given this session, or saved here with Face ID standing in for typing it.
+    private func ownPassword(_ id: String) -> String? {
+        if passwords[id] == nil, canUseVault(folderID: id) { passwords[id] = vault.password(for: id) }
+        return passwords[id]
+    }
+
+    /// The password for a folder: its own, or the nearest known one above it, since a folder's password covers what's inside.
+    private func password(for folderID: String?) -> String? { path(folderID).lazy.compactMap { self.ownPassword($0) }.first }
+
+    /// The folder whose password opens this one: itself, or the nearest above it that has one. Looked up fresh, as it may have changed elsewhere.
+    private func passwordHolder(of folderID: String) async -> String? {
+        await loadTree()
+        return path(folderID).first(where: withPassword.contains)
+    }
+
+    /// For this session; behind a Face ID lock also on this device, so Face ID alone opens it from then on.
+    private func remember(_ password: String, for id: String) {
+        passwords[id] = password
+        if !lockChain(folderID: id).isEmpty { vault.save(password, for: id) }
+    }
+
+    /// Remembers a password for the folder (or file) that has it, and for whatever Face ID guards on the way there from `id`.
+    private func keep(_ password: String, of holder: String, for id: String) {
+        remember(password, for: holder)
+        for inside in path(id).prefix(while: { $0 != holder }) where faceIDLock(for: inside) != nil { remember(password, for: inside) }
+    }
+
+    /// Drops an outdated password; false when nothing was remembered for the item itself.
+    private func forgetPassword(of id: String) -> Bool {
+        guard passwords.removeValue(forKey: id) != nil else { return false }
+        vault.remove(id)
+        return true
+    }
+
+    /// An item's id, with a file's folder noted, so the locks around it are found by id alone.
+    private func located(_ item: ItemRef) -> String {
+        if case .file(let f) = item, parents[f.id] != .some(f.folderId) { parents[f.id] = .some(f.folderId) }
+        return item.rawID
+    }
+
+    /// Finds out what a search hit or a linked folder is inside of, as a password given for that opens it too.
+    private func locate(_ id: String?) async {
+        if let outermost = path(id).last, parents[outermost] == nil, !passwords.isEmpty { await loadTree() }
     }
 
     /// Whether Face ID has been passed for everything covering this folder (so its saved password may be used).
@@ -358,22 +409,21 @@ final class FilesStore {
         return !chain.isEmpty && pending(chain).isEmpty
     }
 
-    /// Opens a protected item with its saved password after Face ID, instead of asking for it.
-    func autoUnlock(_ item: ItemRef) async -> Bool {
-        let chain = lockChain(item)
-        guard item.isProtected, !chain.isEmpty, pending(chain).isEmpty, let saved = vault.password(for: item.rawID) else { return false }
+    /// Opens a protected item with a password already given for it or a folder around it. False: it has to be asked for.
+    func autoUnlock(_ item: ItemRef) async throws -> Bool {
+        let id = located(item)
+        await locate(id)
+        guard !isFaceIDLocked(item), let known = password(for: id) else { return false }
         do {
             switch item {
-            case .file(let f): try await unlock(f, password: saved)
+            case .file(let f): try await unlock(f, password: known)
             case .folder(let f):
-                try await service.verifyFolder(f.id, password: saved)
-                folderPasswords[f.id] = saved
-                verifiedFolders.insert(f.id)
+                try await service.verifyFolder(f.id, password: known)
+                remember(known, for: f.id)
             }
             return true
-        } catch {
-            vault.remove(item.rawID)
-            return false
+        } catch OrbitError.wrongPassword {
+            return forgetPassword(of: id) ? try await autoUnlock(item) : false
         }
     }
 
@@ -383,11 +433,14 @@ final class FilesStore {
     }
 
     func setFaceIDLock(_ item: ItemRef, strict: Bool?) async throws {
-        settings = try await service.setFaceIDLock(item.rawID, strict: strict)
+        let id = located(item)
+        let known = password(for: id)
+        settings = try await service.setFaceIDLock(id, strict: strict)
         if strict == nil {
-            faceIDPassed.remove(item.rawID)
-            vault.remove(item.rawID)
+            faceIDPassed.remove(id)
+            vault.remove(id)
         }
+        if let known { remember(known, for: id) }
     }
 
     // MARK: Changes
@@ -465,11 +518,11 @@ final class FilesStore {
             }
         }
         for item in items {
-            switch item {
-            case .file(let f): unlockedURLs[f.id] = nil
-            case .folder(let f):
-                if let password { folderPasswords[f.id] = password; verifiedFolders.insert(f.id) } else { folderPasswords[f.id] = nil }
-            }
+            let id = located(item)
+            unlockedURLs[id] = nil
+            passwords[id] = nil
+            vault.remove(id)
+            if let password { remember(password, for: id) }
         }
     }
 
@@ -494,7 +547,24 @@ final class FilesStore {
             listings[item.rawID] = nil
             // A deleted item's lock would only grow the map.
             if faceIDLock(for: item.rawID) != nil { try? await setFaceIDLock(item, strict: nil) }
+            _ = forgetPassword(of: item.rawID)
         }
+    }
+
+    /// Creates a text file, or replaces `old` with one. The server can't rewrite bytes, so the new copy goes up before the old is deleted.
+    @discardableResult
+    func saveText(_ text: String, as filename: String, in folderID: String?, replacing old: OrbitFile? = nil) async throws -> OrbitFile {
+        let url = FileManager.default.temporaryDirectory.appending(path: "text-\(UUID().uuidString).txt")
+        defer { try? FileManager.default.removeItem(at: url) }
+        try Data(text.utf8).write(to: url)
+        var saved: OrbitFile?
+        try await change([folderID]) {
+            saved = try await service.upload(url, filename: filename, mimeType: "text/plain", folderID: folderID, progress: { _, _ in })
+            // Already deleted elsewhere: the new copy is the file now.
+            if let old { do { try await service.deleteFile(old.id) } catch OrbitError.notFound {} }
+        }
+        if let old { unlockedURLs[old.id] = nil }
+        return saved!
     }
 
     func transcode(_ file: OrbitFile, in folderID: String?) async throws {

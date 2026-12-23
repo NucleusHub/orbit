@@ -41,13 +41,12 @@ struct ItemActions {
         }
     }
 
-    /// The Orbit password, unless Face ID already stands in for it (saved on this device after the first time).
+    /// The Orbit password, unless it's known: given for a folder around the item, or saved with Face ID standing in for it.
     private func verified(_ item: ItemRef, _ action: @escaping () -> Void) {
         Task {
-            if await files.autoUnlock(item) { return action() }
-            if case .file(let f) = item, files.resolvedURL(for: f) != nil { return action() }
-            if case .folder = item, !files.needsVerification(item) { return action() }
-            navigator.unlock(item, then: action)
+            do {
+                if try await files.autoUnlock(item) { action() } else { navigator.unlock(item, then: action) }
+            } catch { navigator.fail(error) }
         }
     }
 
@@ -88,6 +87,8 @@ struct ItemActions {
 
     /// Setting, changing or removing a Face ID lock proves Face ID works first, at the stricter of old and new.
     func setFaceIDLock(_ item: ItemRef, strict: Bool?) {
+        // Face ID will stand in for the password, so an unknown one is asked for now and not after the next Face ID.
+        if strict != nil, files.needsVerification(item) { return verified(item) { setFaceIDLock(item, strict: strict) } }
         let current = files.ownFaceIDLock(item)
         let mustBeStrict = (current?.strict ?? false) || (strict ?? false)
         Task {
@@ -169,7 +170,7 @@ struct ItemActions {
     private func gatedAll(_ items: [ItemRef], _ action: @escaping () -> Void) {
         if let next = items.first(where: files.isFaceIDLocked) { return faceID(next) { gatedAll(items, action) } }
         guard let next = items.first(where: files.needsVerification) else { return action() }
-        navigator.unlock(next) { gatedAll(items, action) }
+        verified(next) { gatedAll(items, action) }
     }
 
     @ViewBuilder
