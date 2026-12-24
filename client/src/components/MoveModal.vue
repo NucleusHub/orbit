@@ -11,6 +11,8 @@ const props = defineProps({
   show: { type: Boolean, default: false },
   item: { type: Object, default: null },
   currentFolderId: { type: String, default: null },
+  title: { type: String, default: '' },
+  confirmLabel: { type: String, default: '' },
 })
 const emit = defineEmits(['move', 'cancel'])
 
@@ -57,7 +59,9 @@ const flatTree = computed(() => {
         const id = String(f._id)
         if (excluded.has(id)) return
         const hasChildren = folders.value.some(c => !excluded.has(String(c._id)) && String(c.parentId || null) === id)
-        result.push({ ...f, depth, hasChildren, isCollapsed: collapsed.value.has(id) })
+        // Moving around inside one shared folder doesn't add anything to it.
+        const blocked = f.canAdd === false && String(f.groupId) !== String(props.item?.groupId)
+        result.push({ ...f, blocked, depth, hasChildren, isCollapsed: collapsed.value.has(id) })
         if (!collapsed.value.has(id)) walk(f._id, depth + 1)
       })
   }
@@ -89,9 +93,9 @@ function submit() {
     header
     footer
     size="sm"
-    :title="t('orbit.move.title')"
+    :title="title || t('orbit.move.title')"
     :description="descLabel"
-    :confirm-label="t('orbit.move.here')"
+    :confirm-label="confirmLabel || t('orbit.move.here')"
     :cancel-label="t('core.button.cancel')"
     :confirm-disabled="isSameLocation"
     body-class="py-2"
@@ -133,7 +137,8 @@ function submit() {
         <span v-else class="w-4 shrink-0" />
 
         <button
-          class="flex-1 flex items-center gap-2 px-2 py-1.5 rounded-lg text-sm transition-colors cursor-pointer text-left"
+          :disabled="folder.blocked"
+          class="flex-1 flex items-center gap-2 px-2 py-1.5 rounded-lg text-sm transition-colors cursor-pointer disabled:cursor-default disabled:opacity-40 text-left"
           :class="String(selected) === String(folder._id)
             ? 'bg-indigo-50 dark:bg-indigo-500/20 text-indigo-700 dark:text-indigo-300'
             : 'text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-white/6'"

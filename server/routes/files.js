@@ -1,15 +1,11 @@
 import express from 'express'
 import { randomUUID } from 'crypto'
-import crypto from 'crypto'
 import path from 'path'
 import fs from 'node:fs'
 import multer from 'multer'
 import {
-  S3Client,
   CreateBucketCommand,
   HeadBucketCommand,
-  DeleteObjectCommand,
-  PutObjectCommand,
   CopyObjectCommand,
   GetObjectCommand,
   DeleteBucketPolicyCommand,
@@ -21,11 +17,9 @@ import { serializeFile, rawUrl } from '../utils/serialize.js'
 import { contentHeaders, objectEtag, etagMatches } from '../utils/contentHeaders.js'
 import { escapeRegex } from '../utils/names.js'
 import { requireAuth } from '../middleware/auth.js'
-import { myGroups, groupIdSet, canView, canEdit, childScope, childOwnership } from '../utils/scope.js'
+import { myGroups, groupAccess, canView, canEdit, may, mayPlace, NOT_ALLOWED, childScope, childOwnership } from '../utils/scope.js'
 import { mimeFor } from '../utils/mime.js'
-import { getUserSettings } from '../settings.js'
-import { planVideo } from '../utils/transcode.js'
-import { planImage } from '../utils/image.js'
+import { s3, BUCKET, MAX_UPLOAD_BYTES, storeFile } from '../storage.js'
 import { enqueue, getProgress } from '../transcodeQueue.js'
 import { getObjectFor } from '../utils/s3Stream.js'
 import { fileLock, folderLock, folderLocks, lockingFolder } from '../utils/locks.js'
@@ -33,13 +27,15 @@ import { signFileToken, isUnlocked, signShareToken, isShared, readFolderKey, isO
 import { isProof, keyTo } from '../utils/unlock.js'
 import { trashFile } from '../trash.js'
 
+export { s3, BUCKET }
+
 const router = express.Router()
 router.use(requireAuth)
 
 router.use(async (req, _res, next) => {
   try {
     req.groups = await myGroups(req.profile.profileId)
-    req.gset = groupIdSet(req.groups)
+    req.gset = await groupAccess(req.groups, req.profile)
     req.opened = readFolderKey(req.get('X-Orbit-Key'), req.profile.profileId)
     next()
   } catch (err) {
@@ -47,24 +43,8 @@ router.use(async (req, _res, next) => {
   }
 })
 
-export const BUCKET = process.env.MINIO_BUCKET || 'orbit-uploads'
-const MINIO_INTERNAL = `http://${process.env.MINIO_ENDPOINT || 'minio'}:${process.env.MINIO_PORT || '9000'}`
-
-export const s3 = new S3Client({
-  region: 'us-east-1',
-  endpoint: MINIO_INTERNAL,
-  credentials: {
-    accessKeyId: process.env.MINIO_ACCESS_KEY,
-    secretAccessKey: process.env.MINIO_SECRET_KEY,
-  },
-  forcePathStyle: true,
-  requestChecksumCalculation: 'WHEN_REQUIRED',
-  responseChecksumValidation: 'WHEN_REQUIRED',
-})
-
 const serialize = (f, req, lock) => serializeFile(f, req, getProgress(f._id), lock)
 
-const MAX_UPLOAD_BYTES = parseInt(process.env.ORBIT_MAX_UPLOAD_BYTES, 10) || 5 * 1024 * 1024 * 1024
 const upload = multer({ dest: '/tmp/orbit-uploads', limits: { fileSize: MAX_UPLOAD_BYTES } })
 
 function uploadSingle(field) {
@@ -76,16 +56,6 @@ function uploadSingle(field) {
       })
     }
     next()
-  })
-}
-
-export function md5Base64(filePath) {
-  return new Promise((resolve, reject) => {
-    const hash = crypto.createHash('md5')
-    const stream = fs.createReadStream(filePath)
-    stream.on('error', reject)
-    stream.on('data', chunk => hash.update(chunk))
-    stream.on('end', () => resolve(hash.digest('base64')))
   })
 }
 
@@ -159,8 +129,6 @@ router.get('/recent', async (req, res) => {
 
 router.post('/upload', uploadSingle('file'), async (req, res) => {
   const tmpPath = req.file?.path
-  let objectKey = null
-  let stored = false
   try {
     if (!req.file) return res.status(400).json({ error: 'No file provided' })
     if (!req.file.size) return res.status(400).json({ error: 'File is empty' })
@@ -179,56 +147,11 @@ router.post('/upload', uploadSingle('file'), async (req, res) => {
     if (folderId) {
       parent = await Folder.findById(folderId)
       if (!canView(parent, pid, req.gset)) return res.status(404).json({ error: 'Not found' })
+      if (!may('add', parent, req.gset)) return res.status(403).json({ error: NOT_ALLOWED })
     }
-    const own = childOwnership(parent, pid)
-    const ext = path.extname(originalName)
-    const keyPrefix = own.groupId ? `uploads/group/${own.groupId}` : `uploads/${pid}`
-    objectKey = `${keyPrefix}/${randomUUID()}${ext}`
-
-    const contentType = mimeFor(originalName, req.file.mimetype)
-
-    const contentMD5 = await md5Base64(tmpPath)
-
-    await s3.send(new PutObjectCommand({
-      Bucket: BUCKET,
-      Key: objectKey,
-      Body: fs.createReadStream(tmpPath),
-      ContentType: contentType,
-      ContentLength: actualSize,
-      ContentMD5: contentMD5,
-    }))
-    stored = true
-
-    const doc = await File.create({
-      filename: originalName,
-      objectKey,
-      mimeType: contentType,
-      size: actualSize,
-      folderId: folderId || null,
-      ...own,
-    })
-
-    if (contentType.startsWith('video/') || contentType.startsWith('image/')) {
-      try {
-        const settings = await getUserSettings(pid)
-        const needs = contentType.startsWith('video/')
-          ? settings.transcodeVideos && (await planVideo(tmpPath, originalName)) !== 'skip'
-          : settings.convertImages && planImage(originalName, contentType) !== 'skip'
-        if (needs) {
-          doc.transcodeStatus = 'pending'
-          await doc.save()
-          enqueue(doc._id)
-        }
-      } catch (err) {
-        console.error('[orbit] media convert enqueue check failed:', err.message)
-      }
-    }
-
+    const doc = await storeFile({ filePath: tmpPath, name: originalName, mimeType: req.file.mimetype, size: actualSize, parent, pid })
     res.status(201).json(serialize(doc, req))
   } catch (err) {
-    if (stored && objectKey) {
-      await s3.send(new DeleteObjectCommand({ Bucket: BUCKET, Key: objectKey })).catch(() => {})
-    }
     res.status(500).json({ error: err.message })
   } finally {
     if (tmpPath) fs.unlink(tmpPath, () => {})
@@ -239,7 +162,9 @@ const CONVERTIBLE_IMAGE_MIMES = ['image/heic', 'image/heif', 'image/tiff']
 router.post('/convert-all', async (req, res) => {
   try {
     const pid = req.profile.profileId
+    const frozen = [...req.gset].filter(([, denied]) => denied.has('change')).map(([id]) => id)
     const files = await File.find({
+      groupId: { $nin: frozen },
       transcodeStatus: { $nin: ['done', 'pending', 'processing'] },
       $and: [
         { $or: [{ profileId: pid }, { ownerId: pid }] },
@@ -312,11 +237,12 @@ router.post('/:id/save', async (req, res) => {
   }
 })
 
-async function loadEditable(req, res) {
+async function loadEditable(req, res, right = 'change') {
   const pid = req.profile.profileId
   const file = await File.findById(req.params.id)
   if (!canView(file, pid, req.gset)) { res.status(404).json({ error: 'Not found' }); return null }
   if (!canEdit(file, pid, req.gset)) { res.status(403).json({ error: 'Only the owner can change this' }); return null }
+  if (!may(right, file, req.gset)) { res.status(403).json({ error: NOT_ALLOWED }); return null }
   return file
 }
 
@@ -344,6 +270,7 @@ router.patch('/:id/move', async (req, res) => {
       targetFolder = await Folder.findById(target)
       if (!canView(targetFolder, pid, req.gset)) return res.status(404).json({ error: 'Not found' })
     }
+    if (!mayPlace(file, targetFolder, req.gset)) return res.status(403).json({ error: NOT_ALLOWED })
     const own = childOwnership(targetFolder, pid)
     file.folderId = target
     file.groupId = own.groupId
@@ -437,7 +364,7 @@ router.get('/:id/raw', async (req, res) => {
 
 router.delete('/:id', async (req, res) => {
   try {
-    const file = await loadEditable(req, res)
+    const file = await loadEditable(req, res, 'delete')
     if (!file) return
     await trashFile(file, req.profile.profileId)
     res.json({ ok: true })

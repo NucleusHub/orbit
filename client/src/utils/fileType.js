@@ -19,7 +19,7 @@ export function getFileTypeInfo(mimeType = '') {
 const IMAGE_NEEDS_CONVERT = new Set(['image/heic', 'image/heif', 'image/tiff'])
 
 export function canConvertMedia(file) {
-  if (!file) return false
+  if (!file || file.onDrive) return false
   if (file.transcodeStatus === 'done' || file.transcodeStatus === 'pending' || file.transcodeStatus === 'processing') return false
   const mime = file.mimeType || ''
   return mime.startsWith('video/') || IMAGE_NEEDS_CONVERT.has(mime)
@@ -27,7 +27,7 @@ export function canConvertMedia(file) {
 
 /// Plain .txt files the web can rewrite. A save makes a new file id, so protected and shared files are left out.
 export function isEditableTextFile(file) {
-  return !!file && file.canEdit !== false && !file.protected && !file.shared && /\.txt$/i.test(file.filename || '')
+  return !!file && !file.onDrive && file.canEdit !== false && !file.protected && !file.shared && /\.txt$/i.test(file.filename || '')
 }
 
 export function formatEta(sec) {

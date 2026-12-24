@@ -3,6 +3,7 @@ import { ref, computed, nextTick } from 'vue'
 import ContextMenu from '@core/ContextMenu.vue'
 import { useDnd } from '../composables/useDnd.js'
 import { useI18n } from '@core/useI18n.js'
+import { TO_ORBIT_ICON } from '../utils/driveIcon.js'
 import { Icon } from '@core/icons'
 
 const { t } = useI18n()
@@ -14,7 +15,7 @@ const props = defineProps({
   selectionSize: { type: Number, default: 0 },
   selectActive: { type: Boolean, default: false },
 })
-const emit = defineEmits(['open', 'rename', 'delete', 'set-password', 'move', 'move-to', 'rename-request', 'toggle-select', 'open-selection-ctx'])
+const emit = defineEmits(['open', 'rename', 'delete', 'set-password', 'move', 'move-to', 'rename-request', 'toggle-select', 'open-selection-ctx', 'to-orbit', 'permissions'])
 
 const canSelect = computed(() => props.folder.canEdit !== false)
 
@@ -30,10 +31,10 @@ const editInput = ref(null)
 
 const { dragging, startDrag, endDrag } = useDnd()
 const dropActive = ref(false)
-const canDrag = computed(() => props.folder.canEdit !== false && !props.folder.isGroupRoot)
+const canDrag = computed(() => (props.folder.canChange ?? props.folder.canEdit) !== false && !props.folder.isGroupRoot)
 const isValidDrop = computed(() => {
   const d = dragging.value
-  if (!d) return false
+  if (!d || (props.folder.isGroupRoot && props.folder.canAdd === false)) return false
   return !(d.type === 'folder' && d.id === props.folder._id)
 })
 function onDragStart(e) {
@@ -69,15 +70,22 @@ const ICONS = {
 
 const ctxItems = computed(() => {
   const items = [{ label: t('orbit.action.open'), icon: ICONS.open, action: () => emit('open', props.folder._id) }]
-  if (props.folder.canEdit !== false) {
+  const canChange = props.folder.canChange ?? props.folder.canEdit !== false
+  const canDelete = props.folder.canDelete ?? props.folder.canEdit !== false
+  if (props.folder.canManage) items.push({ label: t('orbit.access.menu'), icon: ICONS.lock, action: () => emit('permissions', props.folder) })
+  if (props.folder.onDrive) {
+    items.push({ divider: true }, { label: t('orbit.drives.copyToOrbit'), icon: TO_ORBIT_ICON, action: () => emit('to-orbit', props.folder, false) })
+    if (canDelete) items.push({ label: t('orbit.drives.moveToOrbit'), icon: TO_ORBIT_ICON, action: () => emit('to-orbit', props.folder, true) })
+  }
+  if (canChange || canDelete) items.push({ divider: true })
+  if (canChange) {
     items.push(
-      { divider: true },
       { label: t('orbit.action.move'), icon: ICONS.move, action: () => emit('move', props.folder) },
       { label: t('orbit.action.rename'), icon: ICONS.rename, action: props.folder.protected ? () => emit('rename-request', props.folder) : startEdit },
-      { label: props.folder.protected ? t('orbit.action.changePassword') : t('orbit.action.setPassword'), icon: ICONS.lock, action: () => emit('set-password', props.folder) },
-      { label: t('orbit.action.delete'), iconTrash: true, action: () => emit('delete', props.folder), danger: true },
+      ...(props.folder.onDrive ? [] : [{ label: props.folder.protected ? t('orbit.action.changePassword') : t('orbit.action.setPassword'), icon: ICONS.lock, action: () => emit('set-password', props.folder) }]),
     )
   }
+  if (canDelete) items.push({ label: t('orbit.action.delete'), iconTrash: true, action: () => emit('delete', props.folder), danger: true })
   return items
 })
 
@@ -111,6 +119,8 @@ function startEdit() {
 }
 
 function commitEdit() {
+  // Enter and Escape remove the input, which blurs it and lands here again.
+  if (!editing.value) return
   const name = editName.value.trim()
   if (name && name !== props.folder.name) emit('rename', props.folder._id, name)
   editing.value = false

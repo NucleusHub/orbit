@@ -16,6 +16,8 @@ import PasswordPromptModal from '../components/PasswordPromptModal.vue'
 import SetPasswordModal from '../components/SetPasswordModal.vue'
 import MoveModal from '../components/MoveModal.vue'
 import TrashModal from '../components/TrashModal.vue'
+import AccessModal from '../components/AccessModal.vue'
+import { useAuth } from '@core/auth/useAuth.js'
 import SelectionToolbar from '@core/SelectionToolbar.vue'
 import ContextMenu from '@core/ContextMenu.vue'
 import TrashIcon from '@core/TrashIcon.vue'
@@ -26,6 +28,7 @@ import { useUpload } from '../composables/useUpload.js'
 import { useDnd } from '../composables/useDnd.js'
 import { api } from '../api/orbit.js'
 import { readDataTransferEntries } from '../utils/dropEntries.js'
+import { DRIVE_ICON } from '../utils/driveIcon.js'
 import { useI18n } from '@core/useI18n.js'
 import { Icon, Spinner } from '@core/icons'
 import FolderPlusIcon from '@/assets/icons/folder-plus.svg?component'
@@ -35,6 +38,11 @@ import CheckIcon from '@/assets/icons/check.svg?component'
 const { t } = useI18n()
 const { isDragging } = useDnd()
 const { open: settingsOpen, openSettings, closeSettings } = useSettingsModal()
+
+const { profile } = useAuth()
+const isAdmin = computed(() => profile.value?.role === 'admin')
+// The shared folder ({ _id: group, name }) whose permissions are open.
+const accessFor = ref(null)
 
 const sidebarOpen = ref(false)
 const viewMode = ref(localStorage.getItem('orbit:viewMode') || 'grid')
@@ -80,20 +88,27 @@ const ICONS_SEL = {
   lock: 'M16.5 10.5V6.75a4.5 4.5 0 1 0-9 0v3.75m-.75 11.25h10.5a2.25 2.25 0 0 0 2.25-2.25v-6.75a2.25 2.25 0 0 0-2.25-2.25H6.75a2.25 2.25 0 0 0-2.25 2.25v6.75a2.25 2.25 0 0 0 2.25 2.25z',
 }
 
+const selCanChange = computed(() => selection.value.every(s => s.item.canChange !== false))
+const selCanDelete = computed(() => selection.value.every(s => s.item.canDelete !== false))
+
 const selCtxItems = computed(() => {
   const n = selection.value.length
   return [
+    ...(selCanChange.value ? [
     { label: t('orbit.selection.moveItems', { count: n }), icon: ICONS_SEL.move, action: () => { movingSelection.value = true } },
     { label: t('orbit.selection.setPassword'), icon: ICONS_SEL.lock, action: () => { settingPasswordForSelection.value = true } },
     { divider: true },
-    { label: t('orbit.selection.deleteItems', { count: n }), iconTrash: true, action: promptDeleteSelection, danger: true },
+    ] : []),
+    ...(selCanDelete.value ? [{ label: t('orbit.selection.deleteItems', { count: n }), iconTrash: true, action: promptDeleteSelection, danger: true }] : []),
   ]
 })
 
 const selectionActions = computed(() => [
-  { key: 'move', label: t('orbit.selection.move'), icon: ICONS_SEL.move },
-  { key: 'password', label: t('orbit.selection.password'), icon: ICONS_SEL.lock },
-  { key: 'delete', label: t('orbit.selection.delete'), iconTrash: true, danger: true },
+  ...(selCanChange.value ? [
+    { key: 'move', label: t('orbit.selection.move'), icon: ICONS_SEL.move },
+    { key: 'password', label: t('orbit.selection.password'), icon: ICONS_SEL.lock },
+  ] : []),
+  ...(selCanDelete.value ? [{ key: 'delete', label: t('orbit.selection.delete'), iconTrash: true, danger: true }] : []),
 ])
 function onSelectionAction(key) {
   if (key === 'move') movingSelection.value = true
@@ -121,6 +136,7 @@ const overflowItems = computed(() => [
   { label: t('orbit.toolbar.gridView'), icon: TOOLBAR_ICONS.grid, action: () => { viewMode.value = 'grid' } },
   { label: t('orbit.toolbar.listView'), icon: TOOLBAR_ICONS.list, action: () => { viewMode.value = 'list' } },
   { divider: true },
+  ...(hasDrives.value ? [{ label: t('orbit.drives.title'), icon: DRIVE_ICON, action: () => { router.push('/drives') } }] : []),
   { label: t('orbit.trash.title'), iconTrash: true, action: () => { showTrash.value = true } },
   { label: t('orbit.toolbar.settings'), icon: TOOLBAR_ICONS.settings, action: openSettings },
 ])
@@ -173,6 +189,7 @@ const bgCtxOpen = ref(false)
 const bgCtxX = ref(0)
 const bgCtxY = ref(0)
 const bgCtxItems = computed(() => [
+  ...(canAdd.value ? [
   {
     label: t('orbit.menu.newFolder'),
     icon: 'M12 10.5v6m3-3H9m4.06-7.19-2.12-2.12a1.5 1.5 0 0 0-1.061-.44H4.5A2.25 2.25 0 0 0 2.25 6v12a2.25 2.25 0 0 0 2.25 2.25h15A2.25 2.25 0 0 0 21.75 18V9a2.25 2.25 0 0 0-2.25-2.25h-5.379a1.5 1.5 0 0 1-1.06-.44z',
@@ -194,6 +211,7 @@ const bgCtxItems = computed(() => [
     action: () => { folderInput.value?.click() },
   },
   { divider: true },
+  ] : []),
   {
     label: viewMode.value === 'grid' ? t('orbit.menu.listView') : t('orbit.menu.gridView'),
     icon: viewMode.value === 'grid'
@@ -217,7 +235,7 @@ function onBgContextMenu(e) {
 }
 
 const {
-  folders, files, breadcrumbs, loading, error, currentFolderId, lockedFolderId,
+  folders, files, breadcrumbs, canAdd, loading, error, currentFolderId, lockedFolderId,
   browse, silentRefresh, unlockFolder, cancelFolderUnlock, unlockFileInList, updateItem,
   createFolder, renameFolder, deleteFolder, renameFile, deleteFile, saveText,
 } = useFiles()
@@ -386,6 +404,10 @@ const { uploads, uploadFiles, dismiss } = useUpload(onUploadDone)
 const router = useRouter()
 const highlightId = ref(null)
 
+// Shown to admins, and to anyone with an assigned drive that's plugged in.
+const hasDrives = ref(false)
+api.getDrives().then((d) => { hasDrives.value = d.admin || d.drives.length > 0 }).catch(() => {})
+
 onMounted(async () => {
   // On a fresh deep-link load the query can still be empty before the initial navigation resolves.
   await router.isReady()
@@ -439,7 +461,8 @@ onUnmounted(() => clearTimeout(searchTimer))
 // Search results are their own list, so changes have to be fetched again.
 const refreshSearch = () => runSearch(false)
 
-const filteredFolders = computed(() => search.value ? searchResults.value.folders : folders.value)
+const filteredFolders = computed(() => (search.value ? searchResults.value.folders : folders.value)
+  .map(f => (isAdmin.value && f.isGroupRoot ? { ...f, canManage: true } : f)))
 const filteredFiles = computed(() => search.value ? searchResults.value.files : files.value)
 const isEmpty = computed(() => !filteredFolders.value.length && !filteredFiles.value.length)
 const parentFolderId = computed(() => {
@@ -460,7 +483,7 @@ function navigate(folderId) {
 watch(search, () => { if (selection.value.length) clearSelection() })
 
 function onDragover(e) {
-  if (isDragging.value) return
+  if (isDragging.value || !canAdd.value) return
   e.preventDefault()
   dragOver.value = true
 }
@@ -468,7 +491,7 @@ function onDragleave(e) {
   if (!e.currentTarget.contains(e.relatedTarget)) dragOver.value = false
 }
 async function onDrop(e) {
-  if (isDragging.value) return
+  if (isDragging.value || !canAdd.value) return
   e.preventDefault()
   dragOver.value = false
   if (e.target.closest('[data-upload-zone]')) return
@@ -598,14 +621,16 @@ async function executeDelete() {
         </div>
 
         <button
+          v-if="canAdd"
           @click="showCreateFolder = true"
-          class="cursor-pointer flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium text-slate-700 dark:text-slate-300 bg-black/5 dark:bg-white/8 hover:bg-black/8 dark:hover:bg-white/12 rounded-xl transition-colors"
+          class="cursor-pointer flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium whitespace-nowrap text-slate-700 dark:text-slate-300 bg-black/5 dark:bg-white/8 hover:bg-black/8 dark:hover:bg-white/12 rounded-xl transition-colors"
         >
           <FolderPlusIcon class="w-4 h-4 shrink-0" />
           <span class="hidden sm:inline">{{ t('orbit.toolbar.newFolder') }}</span>
         </button>
 
         <button
+          v-if="canAdd"
           @click="showNewText = true"
           :title="t('orbit.menu.newTextFile')"
           class="cursor-pointer flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium whitespace-nowrap text-slate-700 dark:text-slate-300 bg-black/5 dark:bg-white/8 hover:bg-black/8 dark:hover:bg-white/12 rounded-xl transition-colors"
@@ -617,6 +642,7 @@ async function executeDelete() {
         </button>
 
         <button
+          v-if="canAdd"
           @click="fileInput.click()"
           class="cursor-pointer flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium text-white bg-indigo-600 hover:bg-indigo-500 rounded-xl transition-colors"
         >
@@ -631,6 +657,18 @@ async function executeDelete() {
           :aria-label="t('orbit.toolbar.more')"
         >
           <Icon name="kebab" class="w-5 h-5" />
+        </button>
+
+        <button
+          v-if="hasDrives"
+          @click="router.push('/drives')"
+          class="hidden sm:inline-flex cursor-pointer p-2 rounded-xl text-slate-400 dark:text-slate-500 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-black/5 dark:hover:bg-white/8 transition-colors"
+          :title="t('orbit.drives.title')"
+          :aria-label="t('orbit.drives.title')"
+        >
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" :d="DRIVE_ICON" />
+          </svg>
         </button>
 
         <button
@@ -681,7 +719,7 @@ async function executeDelete() {
         <button @click="browse(currentFolderId)" class="cursor-pointer text-sm text-indigo-600 dark:text-indigo-400 hover:underline">{{ t('orbit.error.tryAgain') }}</button>
       </div>
 
-      <div v-else-if="isEmpty && !search">
+      <div v-else-if="isEmpty && !search && canAdd">
         <div class="max-w-lg mx-auto pt-12">
           <UploadZone @files="files => uploadFiles(files, currentFolderId)" />
           <div class="mt-6 text-center">
@@ -707,7 +745,7 @@ async function executeDelete() {
         :files="filteredFiles"
         :view-mode="viewMode"
         :parent-folder-id="parentFolderId"
-        :uploadable="!search"
+        :uploadable="!search && canAdd"
         :selection="selection"
         :select-active="selectMode"
         :highlight-id="highlightId"
@@ -729,6 +767,7 @@ async function executeDelete() {
         @upload="files => uploadFiles(files, currentFolderId)"
         @toggle-select="toggleSelect"
         @open-selection-ctx="openSelCtx"
+        @permissions="f => { accessFor = { _id: f.groupId, name: f.name } }"
       />
     </main>
 
@@ -843,8 +882,16 @@ async function executeDelete() {
       @save="onSetPasswordForSelection"
       @cancel="settingPasswordForSelection = false"
     />
+    <AccessModal
+      :show="!!accessFor"
+      :title="t('orbit.access.title', { name: accessFor?.name })"
+      :description="t('orbit.access.sharedDesc')"
+      :load="() => api.getGroupAccess(accessFor._id)"
+      :save="members => api.setGroupAccess(accessFor._id, members)"
+      @close="accessFor = null"
+    />
     <TrashModal :show="showTrash" @close="showTrash = false" @restored="silentRefresh" />
-    <SettingsModal :show="settingsOpen" @close="closeSettings" @queued="silentRefresh" />
+    <SettingsModal :show="settingsOpen" @close="closeSettings" @queued="silentRefresh" @permissions="accessFor = $event" />
     <ContextMenu :show="bgCtxOpen" :x="bgCtxX" :y="bgCtxY" :items="bgCtxItems" @close="bgCtxOpen = false" />
     <ContextMenu :show="selCtxOpen" :x="selCtxX" :y="selCtxY" :items="selCtxItems" @close="selCtxOpen = false" />
   </div>

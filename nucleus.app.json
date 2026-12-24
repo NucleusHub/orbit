@@ -52,7 +52,9 @@
       "minio"
     ],
     "bindMounts": [
-      "../core:/app/core:ro"
+      "../core:/app/core:ro",
+      "${ORBIT_DRIVES_DIR:-../state/drives}:/drives${ORBIT_DRIVES_DIR:+:rslave}",
+      "${ORBIT_UDEV_DIR:-../state/drives}:/run/udev:ro"
     ],
     "healthEndpoint": "/api/orbit/health",
     "startPeriod": "15s"

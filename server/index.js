@@ -10,6 +10,8 @@ import profilesRouter from './routes/profiles.js'
 import settingsRouter from './routes/settings.js'
 import publicRouter from './routes/public.js'
 import trashRouter from './routes/trash.js'
+import drivesRouter from './routes/drives.js'
+import { requireAuth } from './middleware/auth.js'
 import { requireAppEnabled } from './core/server/appAccess.js'
 import { loadJwtSecret } from './core/server/auth.js'
 import { resumePending } from './transcodeQueue.js'
@@ -33,6 +35,7 @@ app.use('/api/orbit/groups', groupsRouter)
 app.use('/api/orbit/profiles', profilesRouter)
 app.use('/api/orbit/settings', settingsRouter)
 app.use('/api/orbit/trash', trashRouter)
+app.use('/api/orbit/drives', requireAuth, drivesRouter)
 
 mongoose
   .connect(process.env.MONGODB_URI)

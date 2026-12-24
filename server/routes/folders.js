@@ -11,7 +11,7 @@ import { getProgress } from '../transcodeQueue.js'
 import { hashPassword, verifyPassword, verifyHeaderPassword } from '../utils/password.js'
 import { requireAuth } from '../middleware/auth.js'
 import {
-  myGroups, groupIdSet, canView, canEdit,
+  myGroups, groupAccess, canView, canEdit, may, mayPlace, rightsOn, NOT_ALLOWED,
   childScope, childOwnership, ensureGroupRoot,
 } from '../utils/scope.js'
 
@@ -41,7 +41,7 @@ async function holdsOthersItems(folderId, profileId) {
 router.use(async (req, _res, next) => {
   try {
     req.groups = await myGroups(req.profile.profileId)
-    req.gset = groupIdSet(req.groups)
+    req.gset = await groupAccess(req.groups, req.profile)
     req.opened = readFolderKey(req.get('X-Orbit-Key'), req.profile.profileId)
     next()
   } catch (err) {
@@ -58,7 +58,8 @@ function serializeFolder(f, req) {
     opened: !!passwordHash && isOpened(req, passwordHash),
     shared: !!obj.groupId,
     locked: !!obj.isGroupRoot,
-    canEdit: canEdit(obj, req.profile.profileId, req.gset),
+    ...rightsOn(obj, req.profile.profileId, req.gset),
+    canAdd: may('add', obj, req.gset),
   }
 }
 
@@ -142,6 +143,7 @@ router.get('/browse', async (req, res) => {
       folders: folderList.map(f => serializeFolder(f, req)),
       files: rawFiles.map(f => serialize(f, req, lock && 'open')),
       breadcrumbs,
+      canAdd: may('add', parent, req.gset),
     })
   } catch (err) {
     res.status(500).json({ error: err.message })
@@ -187,6 +189,7 @@ router.post('/', async (req, res) => {
     if (parentId) {
       parent = await Folder.findById(parentId)
       if (!canView(parent, pid, req.gset)) return res.status(404).json({ error: 'Not found' })
+      if (!may('add', parent, req.gset)) return res.status(403).json({ error: NOT_ALLOWED })
     }
     const folder = await Folder.create({
       name,
@@ -199,7 +202,7 @@ router.post('/', async (req, res) => {
   }
 })
 
-async function loadEditable(req, res) {
+async function loadEditable(req, res, right = 'change') {
   const pid = req.profile.profileId
   const folder = await Folder.findById(req.params.id)
   if (!canView(folder, pid, req.gset)) { res.status(404).json({ error: 'Not found' }); return null }
@@ -207,6 +210,7 @@ async function loadEditable(req, res) {
     res.status(403).json({ error: folder.isGroupRoot ? 'Shared folder is locked' : 'Only the owner can change this' })
     return null
   }
+  if (!may(right, folder, req.gset)) { res.status(403).json({ error: NOT_ALLOWED }); return null }
   return folder
 }
 
@@ -255,6 +259,8 @@ router.patch('/:id/move', async (req, res) => {
       }
     }
 
+    if (!mayPlace(folder, targetFolder, req.gset)) return res.status(403).json({ error: NOT_ALLOWED })
+
     const oldGroup = folder.groupId ? String(folder.groupId) : null
     const own = childOwnership(targetFolder, pid)
     const newGroup = own.groupId ? String(own.groupId) : null
@@ -280,7 +286,7 @@ router.patch('/:id/move', async (req, res) => {
 
 router.delete('/:id', async (req, res) => {
   try {
-    const folder = await loadEditable(req, res)
+    const folder = await loadEditable(req, res, 'delete')
     if (!folder) return
     await trashFolder(folder, req.profile.profileId)
     res.json({ ok: true })

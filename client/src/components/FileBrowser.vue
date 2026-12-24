@@ -20,7 +20,7 @@ const props = defineProps({
   highlightId: { type: String, default: null },
 })
 
-const emit = defineEmits(['open-folder', 'rename-folder', 'rename-folder-request', 'delete-folder', 'set-password-folder', 'move-folder', 'rename-file', 'rename-file-request', 'delete-file', 'preview-file', 'unlock-file', 'set-password-file', 'move-file', 'transcode-file', 'move-to', 'upload', 'toggle-select', 'open-selection-ctx'])
+const emit = defineEmits(['open-folder', 'rename-folder', 'rename-folder-request', 'delete-folder', 'set-password-folder', 'move-folder', 'rename-file', 'rename-file-request', 'delete-file', 'preview-file', 'unlock-file', 'set-password-file', 'move-file', 'transcode-file', 'move-to', 'upload', 'toggle-select', 'open-selection-ctx', 'to-orbit', 'permissions'])
 
 const selectionKeys = computed(() => new Set(props.selection.map(s => `${s.type}:${s.item._id}`)))
 const selectionSize = computed(() => props.selection.length)
@@ -86,6 +86,8 @@ function onUpDrop(e) {
           @move="$emit('move-folder', $event)"
           @move-to="$emit('move-to', $event)"
           @toggle-select="$emit('toggle-select', 'folder', folder)"
+          @to-orbit="(item, move) => $emit('to-orbit', 'folder', item, move)"
+          @permissions="$emit('permissions', $event)"
           @open-selection-ctx="(x, y) => $emit('open-selection-ctx', x, y)"
         />
       </div>
@@ -124,6 +126,8 @@ function onUpDrop(e) {
           @move="$emit('move-folder', $event)"
           @move-to="$emit('move-to', $event)"
           @toggle-select="$emit('toggle-select', 'folder', folder)"
+          @to-orbit="(item, move) => $emit('to-orbit', 'folder', item, move)"
+          @permissions="$emit('permissions', $event)"
           @open-selection-ctx="(x, y) => $emit('open-selection-ctx', x, y)"
         />
       </div>
@@ -161,6 +165,7 @@ function onUpDrop(e) {
             @move="$emit('move-file', $event)"
             @transcode="$emit('transcode-file', $event)"
             @toggle-select="$emit('toggle-select', 'file', file)"
+            @to-orbit="(item, move) => $emit('to-orbit', 'file', item, move)"
             @open-selection-ctx="(x, y) => $emit('open-selection-ctx', x, y)"
           />
         </div>
@@ -190,6 +195,7 @@ function onUpDrop(e) {
             @move="$emit('move-file', $event)"
             @transcode="$emit('transcode-file', $event)"
             @toggle-select="$emit('toggle-select', 'file', file)"
+            @to-orbit="(item, move) => $emit('to-orbit', 'file', item, move)"
             @open-selection-ctx="(x, y) => $emit('open-selection-ctx', x, y)"
           />
         </div>

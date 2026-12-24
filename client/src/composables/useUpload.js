@@ -3,7 +3,8 @@ import { api } from '../api/orbit.js'
 
 const MAX_CONCURRENT = 4
 
-export function useUpload(onComplete) {
+// `target` says where files go: Orbit itself, or a drive.
+export function useUpload(onComplete, target = api) {
   const uploads = ref([])
 
   function patch(id, changes) {
@@ -24,7 +25,7 @@ export function useUpload(onComplete) {
 
     try {
       if (folderError) throw folderError
-      const saved = await api.upload(file, folderId, (loaded, total) => {
+      const saved = await target.upload(file, folderId, (loaded, total) => {
         const now = Date.now()
         const dt = (now - lastTime) / 1000
         if (dt >= 0.25) {
@@ -41,8 +42,10 @@ export function useUpload(onComplete) {
       patch(id, { progress: 100, status: 'done', eta: 0, speed: 0 })
       onComplete?.(saved)
       setTimeout(() => { uploads.value = uploads.value.filter(u => u.id !== id) }, 2500)
+      return true
     } catch (e) {
       patch(id, { status: 'error', error: e.message })
+      return false
     }
   }
 
@@ -52,7 +55,7 @@ export function useUpload(onComplete) {
     for (const name of segments) {
       key = key ? `${key}/${name}` : name
       if (!cache.has(key)) {
-        const folder = await api.createFolder(name, parentId)
+        const folder = await target.createFolder(name, parentId)
         cache.set(key, folder._id)
       }
       parentId = cache.get(key)
@@ -69,13 +72,14 @@ export function useUpload(onComplete) {
 
   const dirOf = relativePath => relativePath.split('/').slice(0, -1).join('/')
 
-  async function uploadFiles(input, folderId) {
+  // `folders` are created even if nothing goes in them. Resolves to whether everything made it.
+  async function uploadFiles(input, folderId, folders = []) {
     const entries = Array.from(input || []).map(toEntry).filter(e => e.file)
-    if (!entries.length) return
+    if (!entries.length && !folders.length) return true
 
     const cache = new Map()
     const failed = new Map()
-    const dirs = [...new Set(entries.map(e => dirOf(e.relativePath)).filter(Boolean))]
+    const dirs = [...new Set([...folders, ...entries.map(e => dirOf(e.relativePath)).filter(Boolean)])]
       .sort((a, b) => a.split('/').length - b.split('/').length)
 
     for (const dir of dirs) {
@@ -91,18 +95,21 @@ export function useUpload(onComplete) {
       return uploadOne(e.file, dir ? cache.get(dir) : folderId, failed.get(dir))
     })
 
-    await runPool(tasks, MAX_CONCURRENT)
+    const done = await runPool(tasks, MAX_CONCURRENT)
+    return !failed.size && done.every(Boolean)
   }
 
   async function runPool(tasks, limit) {
     let next = 0
+    const results = []
     const worker = async () => {
       while (next < tasks.length) {
         const idx = next++
-        await tasks[idx]()
+        results[idx] = await tasks[idx]()
       }
     }
     await Promise.all(Array.from({ length: Math.min(limit, tasks.length) }, worker))
+    return results
   }
 
   function dismiss(id) {

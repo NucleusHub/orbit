@@ -3,13 +3,17 @@ import { ref, watch } from 'vue'
 import TemplateModal from '@core/TemplateModal.vue'
 import { useI18n } from '@core/useI18n.js'
 import { api } from '../api/orbit.js'
+import { useAuth } from '@core/auth/useAuth.js'
 import { Icon } from '@core/icons'
 import VideoCameraIcon from '@/assets/icons/video-camera.svg?component'
 
 const { t } = useI18n()
 
 const props = defineProps({ show: { type: Boolean, default: false } })
-const emit = defineEmits(['close', 'queued'])
+const emit = defineEmits(['close', 'queued', 'permissions'])
+
+const { profile } = useAuth()
+const sharedFolders = ref([])
 
 const loading = ref(true)
 const saving = ref(false)
@@ -43,6 +47,7 @@ async function load() {
   saved.value = false
   error.value = ''
   bulkMsg.value = ''
+  if (profile.value?.role === 'admin') api.getSharedFolders().then((list) => { sharedFolders.value = list }).catch(() => {})
   try {
     const s = await api.getSettings()
     transcodeVideos.value = s.transcodeVideos !== false
@@ -156,6 +161,20 @@ async function save() {
         >
           {{ convertingAll ? t('orbit.settings.convertAllRunning') : t('orbit.settings.convertAllButton') }}
         </button>
+      </div>
+
+      <div v-if="sharedFolders.length" class="rounded-xl border border-black/10 dark:border-white/10 bg-white/40 dark:bg-white/[0.04] p-4">
+        <span class="font-semibold text-slate-900 dark:text-white">{{ t('orbit.access.sharedTitle') }}</span>
+        <p class="mt-0.5 text-sm text-slate-500 dark:text-slate-400">{{ t('orbit.access.sharedDesc') }}</p>
+        <div v-for="g in sharedFolders" :key="g._id" class="mt-2 flex items-center gap-3">
+          <span class="min-w-0 flex-1 truncate text-sm text-slate-700 dark:text-slate-200">{{ g.name }}</span>
+          <button
+            class="cursor-pointer shrink-0 px-3 py-1.5 rounded-lg text-sm font-medium text-slate-700 dark:text-slate-200 bg-black/5 dark:bg-white/10 hover:bg-black/10 dark:hover:bg-white/15 transition-colors"
+            @click="emit('permissions', g)"
+          >
+            {{ t('orbit.access.menu') }}
+          </button>
+        </div>
       </div>
 
       <div class="flex items-center gap-3 pt-1">

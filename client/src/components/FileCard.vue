@@ -4,6 +4,7 @@ import { getFileTypeInfo, formatSize, formatRelativeDate, formatEta, canConvertM
 import ContextMenu from '@core/ContextMenu.vue'
 import { useDnd } from '../composables/useDnd.js'
 import { useI18n } from '@core/useI18n.js'
+import { TO_ORBIT_ICON } from '../utils/driveIcon.js'
 import { Icon, Spinner } from '@core/icons'
 
 const { t } = useI18n()
@@ -24,7 +25,7 @@ onMounted(() => {
     nextTick(() => rootEl.value?.scrollIntoView({ behavior: 'smooth', block: 'center' }))
   }
 })
-const emit = defineEmits(['rename', 'delete', 'preview', 'unlock', 'set-password', 'move', 'rename-request', 'transcode', 'toggle-select', 'open-selection-ctx'])
+const emit = defineEmits(['rename', 'delete', 'preview', 'unlock', 'set-password', 'move', 'rename-request', 'transcode', 'toggle-select', 'open-selection-ctx', 'to-orbit'])
 
 const canSelect = computed(() => props.file.canEdit !== false)
 
@@ -42,6 +43,7 @@ watch(() => props.file.url, () => { imgError.value = false })
 
 const { startDrag, endDrag } = useDnd()
 function onDragStart(e) {
+  if (props.file.canChange === false) { e.preventDefault(); return }
   startDrag({ type: 'file', id: props.file._id, name: props.file.filename }, e)
 }
 
@@ -82,18 +84,24 @@ const ctxItems = computed(() => {
       : { label: t('orbit.action.preview'), icon: ICONS.preview, action: () => emit('preview', props.file) },
     ...(!isLocked.value ? [{ label: t('orbit.action.download'), icon: ICONS.download, href: props.file.url, download: props.file.filename }] : []),
   ]
-  if (props.file.canEdit !== false) {
+  const canChange = props.file.canChange ?? props.file.canEdit !== false
+  const canDelete = props.file.canDelete ?? props.file.canEdit !== false
+  if (props.file.onDrive) {
+    items.push({ divider: true }, { label: t('orbit.drives.copyToOrbit'), icon: TO_ORBIT_ICON, action: () => emit('to-orbit', props.file, false) })
+    if (canDelete) items.push({ label: t('orbit.drives.moveToOrbit'), icon: TO_ORBIT_ICON, action: () => emit('to-orbit', props.file, true) })
+  }
+  if (canChange || canDelete) items.push({ divider: true })
+  if (canChange) {
     items.push(
-      { divider: true },
       { label: t('orbit.action.move'), icon: ICONS.move, action: () => emit('move', props.file) },
       { label: t('orbit.action.rename'), icon: ICONS.rename, action: props.file.protected ? () => emit('rename-request', props.file) : startEdit },
-      { label: props.file.protected ? t('orbit.action.changePassword') : t('orbit.action.setPassword'), icon: ICONS.lock, action: () => emit('set-password', props.file) },
+      ...(props.file.onDrive ? [] : [{ label: props.file.protected ? t('orbit.action.changePassword') : t('orbit.action.setPassword'), icon: ICONS.lock, action: () => emit('set-password', props.file) }]),
     )
     if (canConvert.value) {
       items.push({ label: t('orbit.action.convert'), icon: ICONS.convert, action: () => emit('transcode', props.file) })
     }
-    items.push({ label: t('orbit.action.delete'), iconTrash: true, action: () => emit('delete', props.file), danger: true })
   }
+  if (canDelete) items.push({ label: t('orbit.action.delete'), iconTrash: true, action: () => emit('delete', props.file), danger: true })
   return items
 })
 
@@ -127,6 +135,8 @@ function startEdit() {
 }
 
 function commitEdit() {
+  // Enter and Escape remove the input, which blurs it and lands here again.
+  if (!editing.value) return
   const name = editName.value.trim()
   if (name && name !== props.file.filename) emit('rename', props.file._id, name)
   editing.value = false

@@ -5,6 +5,7 @@ export function useFiles() {
   const folders = ref([])
   const files = ref([])
   const breadcrumbs = ref([])
+  const canAdd = ref(true)
   const loading = ref(false)
   const error = ref(null)
   const currentFolderId = ref(null)
@@ -31,6 +32,7 @@ export function useFiles() {
         return f
       })
       breadcrumbs.value = data.breadcrumbs
+      canAdd.value = data.canAdd !== false
     } catch (e) {
       if (mine !== request) return
       if (e.status === 401 && e.data?.locked) {
@@ -48,6 +50,7 @@ export function useFiles() {
       const mine = request
       const data = await api.browse(currentFolderId.value)
       if (mine !== request) return
+      canAdd.value = data.canAdd !== false
       folders.value = data.folders
       files.value = data.files.map(f => {
         if (f.protected && !f.url) {
@@ -125,7 +128,7 @@ export function useFiles() {
   }
 
   return {
-    folders, files, breadcrumbs, loading, error, currentFolderId, lockedFolderId,
+    folders, files, breadcrumbs, canAdd, loading, error, currentFolderId, lockedFolderId,
     browse, silentRefresh, unlockFolder, cancelFolderUnlock, unlockFileInList, updateItem,
     createFolder, renameFolder, deleteFolder, renameFile, deleteFile, saveText,
   }
