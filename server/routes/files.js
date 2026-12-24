@@ -2,6 +2,7 @@ import express from 'express'
 import { randomUUID } from 'crypto'
 import path from 'path'
 import fs from 'node:fs'
+import { pipeline } from 'node:stream/promises'
 import multer from 'multer'
 import {
   CreateBucketCommand,
@@ -26,6 +27,7 @@ import { fileLock, folderLock, folderLocks, lockingFolder } from '../utils/locks
 import { signFileToken, isUnlocked, signShareToken, isShared, readFolderKey, isOpened } from '../utils/fileTokens.js'
 import { isProof, keyTo } from '../utils/unlock.js'
 import { trashFile } from '../trash.js'
+import { sendPreview, fileKey } from '../previews.js'
 
 export { s3, BUCKET }
 
@@ -359,6 +361,26 @@ router.get('/:id/raw', async (req, res) => {
     if (code === 416) return res.status(416).set('Content-Range', 'bytes */*').end()
     if (code === 404 || err?.name === 'NoSuchKey') return res.status(404).end()
     if (!res.headersSent) res.status(500).end()
+  }
+})
+
+// HEAD waits for a preview to be made without downloading it.
+router.get('/:id/preview', async (req, res) => {
+  try {
+    const file = await File.findById(req.params.id)
+    const status = await readStatus(file, req)
+    if (status !== 200) return res.status(status).json({ error: status === 403 ? 'Locked' : 'Not found' })
+    await sendPreview(res, {
+      key: fileKey(file.objectKey),
+      filename: file.filename,
+      size: file.size,
+      fetch: async (to) => {
+        const out = await s3.send(new GetObjectCommand({ Bucket: BUCKET, Key: file.objectKey }))
+        await pipeline(out.Body, fs.createWriteStream(to))
+      },
+    })
+  } catch (err) {
+    if (!res.headersSent) res.status(err.status || 500).json({ error: err.message })
   }
 })
 

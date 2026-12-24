@@ -1,7 +1,7 @@
 import express from 'express'
 import path from 'node:path'
 import { randomUUID } from 'node:crypto'
-import { stat, unlink } from 'node:fs/promises'
+import { stat, unlink, copyFile } from 'node:fs/promises'
 import multer from 'multer'
 import Drive from '../models/Drive.js'
 import Folder from '../models/Folder.js'
@@ -11,6 +11,7 @@ import { myGroups, groupAccess, canView, may, NOT_ALLOWED } from '../utils/scope
 import { serializeFile } from '../utils/serialize.js'
 import { contentHeaders } from '../utils/contentHeaders.js'
 import { mimeFor } from '../utils/mime.js'
+import { previewKind, sendPreview, PreviewError } from '../previews.js'
 import {
   DriveError, listDrives, driveSpace, locate, locateFolder, locateItem, listFolder,
   validName, createFolder, placeUpload, moveItem, deleteItem, removeEmptyFolders, describeError,
@@ -90,6 +91,7 @@ function fileJson(drive, rel, info, can) {
     _id: rel,
     filename: path.basename(rel),
     mimeType: mimeFor(rel),
+    preview: previewKind(rel),
     size: info.size,
     createdAt: info.modified,
     onDrive: true,
@@ -122,6 +124,18 @@ router.get('/:driveId/raw', async (req, res, next) => {
     if (res.headersSent) return res.destroy()
     if (err.status === 416) return res.status(416).end()
     next(err.code === 'EISDIR' ? new DriveError(404, 'Not found') : err)
+  })
+})
+
+router.get('/:driveId/preview', async (req, res) => {
+  const target = await locate(req.drive, req.query.path || '')
+  const info = await stat(target)
+  if (!info.isFile()) throw new DriveError(404, 'Not found')
+  await sendPreview(res, {
+    key: `drive:${req.drive.id}:${relOf(req.drive, target)}:${info.size}:${info.mtimeMs}`,
+    filename: path.basename(target),
+    size: info.size,
+    fetch: (to) => copyFile(target, to),
   })
 })
 
@@ -227,7 +241,7 @@ router.post('/:driveId/to-orbit', async (req, res) => {
 })
 
 router.use((err, _req, res, _next) => {
-  const [status, error] = describeError(err)
+  const [status, error] = err instanceof PreviewError ? [err.status, err.message] : describeError(err)
   if (status === 500) console.error('[orbit] drive error:', err)
   if (res.headersSent) return res.destroy()
   res.status(status).json({ error })

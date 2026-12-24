@@ -2,6 +2,13 @@
 
 Files and cloud storage for Nucleus.
 
+## Previews
+
+Office documents, RAW photos, Photoshop and Illustrator files, HEIC, TIFF and archives can't be shown by a browser, so
+the server makes a PDF, a JPEG or a list of contents when one is first opened. These live in the `orbit_previews`
+volume: they never appear among files, ask for the same access as the file, and go when they weren't opened for 30 days
+or the cache passes 2 GB. The volume can be emptied at any time.
+
 ## External drives
 
 Admins see every external drive plugged into the server under **External drives** and can assign each one to other

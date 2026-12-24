@@ -9,12 +9,28 @@ export function getFileTypeInfo(mimeType = '') {
     return { label: 'PDF', color: 'text-red-500', bg: 'bg-red-500/10 dark:bg-red-500/15', icon: 'M19.5 14.25v-2.625a3.375 3.375 0 0 0-3.375-3.375h-1.5A1.125 1.125 0 0 1 13.5 7.125v-1.5a3.375 3.375 0 0 0-3.375-3.375H8.25m0 12.75h7.5m-7.5 3H12M10.5 2.25H5.625c-.621 0-1.125.504-1.125 1.125v17.25c0 .621.504 1.125 1.125 1.125h12.75c.621 0 1.125-.504 1.125-1.125V11.25a9 9 0 0 0-9-9z' }
   if (mimeType.includes('zip') || mimeType.includes('tar') || mimeType.includes('rar') || mimeType.includes('7z'))
     return { label: 'Archive', color: 'text-amber-500', bg: 'bg-amber-500/10 dark:bg-amber-500/15', icon: 'M20.25 7.5l-.625 10.632a2.25 2.25 0 0 1-2.247 2.118H6.622a2.25 2.25 0 0 1-2.247-2.118L3.75 7.5M10 11.25h4M3.375 7.5h17.25c.621 0 1.125-.504 1.125-1.125v-1.5c0-.621-.504-1.125-1.125-1.125H3.375c-.621 0-1.125.504-1.125 1.125v1.5c0 .621.504 1.125 1.125 1.125z' }
-  if (mimeType.includes('javascript') || mimeType.includes('json') || mimeType.includes('html') || mimeType.includes('css') || mimeType.includes('xml') || mimeType.includes('typescript'))
+  if (mimeType.includes('javascript') || mimeType.includes('json') || mimeType.includes('html') || mimeType.includes('css') || (mimeType.includes('xml') && !mimeType.includes('officedocument')) || mimeType.includes('typescript'))
     return { label: 'Code', color: 'text-sky-500', bg: 'bg-sky-500/10 dark:bg-sky-500/15', icon: 'M17.25 6.75 22.5 12l-5.25 5.25m-10.5 0L1.5 12l5.25-5.25m7.5-3-4.5 16.5' }
   if (mimeType.startsWith('text/'))
     return { label: 'Text', color: 'text-slate-500', bg: 'bg-slate-500/10 dark:bg-slate-500/15', icon: 'M19.5 14.25v-2.625a3.375 3.375 0 0 0-3.375-3.375h-1.5A1.125 1.125 0 0 1 13.5 7.125v-1.5a3.375 3.375 0 0 0-3.375-3.375H8.25m0 12.75h7.5m-7.5 3H12M10.5 2.25H5.625c-.621 0-1.125.504-1.125 1.125v17.25c0 .621.504 1.125 1.125 1.125h12.75c.621 0 1.125-.504 1.125-1.125V11.25a9 9 0 0 0-9-9z' }
   return { label: 'File', color: 'text-slate-400', bg: 'bg-slate-400/10 dark:bg-slate-400/15', icon: 'M19.5 14.25v-2.625a3.375 3.375 0 0 0-3.375-3.375h-1.5A1.125 1.125 0 0 1 13.5 7.125v-1.5a3.375 3.375 0 0 0-3.375-3.375H8.25m2.25 0H5.625c-.621 0-1.125.504-1.125 1.125v17.25c0 .621.504 1.125 1.125 1.125h12.75c.621 0 1.125-.504 1.125-1.125V11.25a9 9 0 0 0-9-9z' }
 }
+
+// Text whatever type the browser gave it on upload (.ts, for one, arrives as a video).
+const TEXT_EXT = new Set(`txt md markdown csv tsv log ini cfg conf config env properties editorconfig gitignore gitattributes dockerignore
+  json jsonc json5 mcmeta webmanifest map yml yaml toml xml xaml resx csproj vbproj props targets sln plist html htm css scss sass less
+  js mjs cjs jsx ts mts cts tsx vue svelte cs cshtml vb java kt kts gradle groovy scala c h cpp hpp cc cxx m mm swift go rs py rb php pl lua r dart
+  sh bash zsh fish bat cmd ps1 sql graphql proto diff patch srt vtt sub ass mcfunction tex bib reg url nfo`.split(/\s+/))
+const TEXT_NAME = new Set(['dockerfile', 'makefile', 'license', 'readme', 'changelog', 'procfile', 'gemfile'])
+
+export function textExtension(filename = '') {
+  const name = filename.toLowerCase()
+  const ext = name.includes('.') ? name.slice(name.lastIndexOf('.') + 1) : name
+  return TEXT_EXT.has(ext) || (TEXT_NAME.has(ext) && !name.includes('.')) ? ext : null
+}
+
+// The server's version of a file the browser can't show, behind the same token or path as the file.
+export const previewUrl = (file) => file.url.replace(/\/raw(?=\?|$)/, '/preview')
 
 const IMAGE_NEEDS_CONVERT = new Set(['image/heic', 'image/heif', 'image/tiff'])
 

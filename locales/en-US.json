@@ -143,6 +143,13 @@
   "orbit.preview.noPreview": "No preview available",
   "orbit.preview.downloadFile": "Download file",
   "orbit.preview.discardConfirm": "Your edits to this file haven’t been saved. Discard them?",
+  "orbit.preview.making": "Preparing the preview…",
+  "orbit.preview.makeError": "This file couldn’t be previewed.",
+  "orbit.preview.textCut": "This file is large, so only its beginning is shown.",
+  "orbit.preview.firstRows": "Only the first {count} rows are shown.",
+  "orbit.preview.archiveEmpty": "This archive is empty.",
+  "orbit.preview.archiveCut": "Only the first {count} items are shown.",
+  "orbit.preview.archiveCount": "Items: {count}",
   "orbit.text.untitled": "Untitled",
   "orbit.text.contentPlaceholder": "Write something…",
 

@@ -143,6 +143,13 @@
   "orbit.preview.noPreview": "Náhled není k dispozici",
   "orbit.preview.downloadFile": "Stáhnout soubor",
   "orbit.preview.discardConfirm": "Úpravy tohoto souboru nejsou uložené. Zahodit je?",
+  "orbit.preview.making": "Připravuje se náhled…",
+  "orbit.preview.makeError": "Náhled tohoto souboru se nepodařilo vytvořit.",
+  "orbit.preview.textCut": "Soubor je velký, zobrazuje se jen jeho začátek.",
+  "orbit.preview.firstRows": "Zobrazuje se jen prvních {count} řádků.",
+  "orbit.preview.archiveEmpty": "Archiv je prázdný.",
+  "orbit.preview.archiveCut": "Zobrazuje se jen prvních {count} položek.",
+  "orbit.preview.archiveCount": "Položek: {count}",
   "orbit.text.untitled": "Bez názvu",
   "orbit.text.contentPlaceholder": "Napište text…",
 

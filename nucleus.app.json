@@ -51,6 +51,9 @@
       "mongo",
       "minio"
     ],
+    "namedVolumes": [
+      "orbit_previews:/previews"
+    ],
     "bindMounts": [
       "../core:/app/core:ro",
       "${ORBIT_DRIVES_DIR:-../state/drives}:/drives${ORBIT_DRIVES_DIR:+:rslave}",

@@ -17,6 +17,7 @@ import { loadJwtSecret } from './core/server/auth.js'
 import { resumePending } from './transcodeQueue.js'
 import { s3, BUCKET } from './routes/files.js'
 import { startPurging } from './trash.js'
+import { startPreviews } from './previews.js'
 import { setTokenSecret } from './utils/fileTokens.js'
 
 const app = express()
@@ -45,6 +46,7 @@ mongoose
     app.listen(PORT, () => console.log(`Orbit server on port ${PORT}`))
     resumePending()
     startPurging(s3, BUCKET)
+    startPreviews()
   })
   .catch(err => {
     console.error('MongoDB connection error:', err)

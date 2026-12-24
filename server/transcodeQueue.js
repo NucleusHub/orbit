@@ -8,6 +8,7 @@ import { s3, BUCKET, md5Base64 } from './storage.js'
 import { planVideo, transcodeToMp4, remuxToMp4 } from './utils/transcode.js'
 import { planImage, convertToJpeg } from './utils/image.js'
 import { convertedName } from './utils/names.js'
+import { forgetPreviews, fileKey } from './previews.js'
 
 const MAX_CONCURRENT = Number(process.env.ORBIT_TRANSCODE_CONCURRENCY) || 1
 const WORK_DIR = '/tmp/orbit-transcode'
@@ -118,6 +119,7 @@ async function processFile(fileId) {
 
     if (oldKey && oldKey !== newKey) {
       await s3.send(new DeleteObjectCommand({ Bucket: BUCKET, Key: oldKey })).catch(() => {})
+      await forgetPreviews([fileKey(oldKey)])
     }
   } catch (err) {
     console.error('[orbit] transcode failed for', fileId, '-', err.message)

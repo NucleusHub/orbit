@@ -4,6 +4,7 @@ import Folder from './models/Folder.js'
 import Group from './models/Group.js'
 import { ensureGroupRoot } from './utils/scope.js'
 import { NOT_TRASHED } from './utils/trashable.js'
+import { forgetPreviews, fileKey } from './previews.js'
 
 export const TRASH_DAYS = Number(process.env.ORBIT_TRASH_DAYS) || 30
 const DAY_MS = 24 * 60 * 60 * 1000
@@ -75,7 +76,9 @@ export async function purge(s3, bucket, item) {
       bad = new Set(chunk.map((f) => f.objectKey))
     }
     failed += bad.size
-    await File.deleteMany({ _id: { $in: chunk.filter((f) => !bad.has(f.objectKey)).map((f) => f._id) } })
+    const gone = chunk.filter((f) => !bad.has(f.objectKey))
+    await File.deleteMany({ _id: { $in: gone.map((f) => f._id) } })
+    await forgetPreviews(gone.map((f) => fileKey(f.objectKey)))
   }
   if (!failed) await Folder.deleteMany(root)
   return failed

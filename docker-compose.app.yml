@@ -24,6 +24,7 @@ services:
       - ../../core:/app/core:ro
       - ../../plugins:/app/plugins:ro
       - orbit_server_modules:/app/node_modules
+      - orbit_previews:/previews
       # rslave: drives plugged in later show up without a restart. See README.md.
       - ${ORBIT_DRIVES_DIR:-../../state/drives}:/drives${ORBIT_DRIVES_DIR:+:rslave}
       - ${ORBIT_UDEV_DIR:-../../state/drives}:/run/udev:ro
@@ -68,4 +69,5 @@ services:
         condition: service_healthy
 
 volumes:
+  orbit_previews:
   orbit_server_modules:

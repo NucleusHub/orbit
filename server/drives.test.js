@@ -13,6 +13,7 @@ import File from './models/File.js'
 import router from './routes/drives.js'
 import { s3 } from './storage.js'
 import { sources, parseMounts, listDrives } from './drives.js'
+import { config } from './previews.js'
 
 let base, server, url, me, assigned
 const PEOPLE = [{ _id: 'eva', name: 'Eva' }]
@@ -288,4 +289,24 @@ test('tidying removes only folders with nothing left in them', async () => {
   await writeFile(`${dir}/kept/.hidden`, 'x')
   assert.equal((await call('POST', `/${id}/tidy`, { path: 'photos' })).status, 200)
   assert.deepEqual(await readdir(dir), ['kept'])
+})
+
+test('a drive file gets a preview, kept off the drive and only for people with access', async () => {
+  Object.assign(config, { dir: `${base}/cache`, work: `${base}/work` })
+  await writeFile(`${base}/drives/My Disk/logo.ai`, '%PDF-1.4')
+  const drive = (await listDrives()).find((d) => d.name === 'Holiday')
+  const before = await readdir(drive.root)
+  const get = (p) => fetch(`${url}/${drive.id}/preview?path=${encodeURIComponent(p)}`)
+  me = { profileId: 'boss', role: 'admin' }
+  const { files } = await (await fetch(`${url}/${drive.id}/browse`)).json()
+  assert.equal(files.find((f) => f.filename === 'logo.ai').preview, 'pdf')
+  const res = await get('logo.ai')
+  assert.equal(res.headers.get('content-type'), 'application/pdf')
+  assert.equal(await res.text(), '%PDF-1.4')
+  assert.equal((await get('a.txt')).status, 404)
+  assert.equal((await get('link')).status, 404)
+  assert.deepEqual(await readdir(drive.root), before)
+  assigned = {}
+  me = { profileId: 'eva', role: 'user' }
+  assert.equal((await get('logo.ai')).status, 404)
 })
