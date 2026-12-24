@@ -16,6 +16,27 @@ final class OrbitAPITests: XCTestCase {
      "breadcrumbs":[{"_id":"f0","name":"Home stuff"}]}
     """#.utf8)
 
+    func testServerPreviews() throws {
+        let json = #"{"_id":"a","filename":"show.pps","url":"/x/files/a/raw","preview":"pdf"}"#
+        let file = try OrbitAPI.decoder().decode(OrbitFile.self, from: Data(json.utf8))
+        XCTAssertEqual(file.serverPreview, .pdf)
+        // A kind added on the server later must not break the listing.
+        let later = try OrbitAPI.decoder().decode(OrbitFile.self, from: Data(json.replacingOccurrences(of: "pdf", with: "hologram").utf8))
+        XCTAssertNil(later.serverPreview)
+        XCTAssertNil(OrbitFile(id: "b", filename: "a.HEIC", mimeType: "image/heic", size: 1, preview: .image).serverPreview)
+        XCTAssertEqual(FilesStore.previewPath("/api/orbit/files/1/raw?t=raw"), "/api/orbit/files/1/preview?t=raw")
+        XCTAssertEqual(FilesStore.previewPath("/api/orbit/files/raw/raw"), "/api/orbit/files/raw/preview")
+        let listing = try JSONDecoder().decode(ArchiveListing.self, from: Data(#"{"entries":[{"path":"d","dir":true,"size":0},{"path":"d/a10","dir":false,"size":2},{"path":"d/a2","dir":false,"size":2}],"cut":false}"#.utf8))
+        XCTAssertEqual(listing.files.map(\.path), ["d/a2", "d/a10"])
+    }
+
+    func testCodeShowsAsTextWhateverItsType() {
+        XCTAssertTrue(OrbitFile(id: "a", filename: "app.ts", mimeType: "video/mp2t", size: 1).showsAsText)
+        XCTAssertTrue(OrbitFile(id: "b", filename: "Program.CS", mimeType: "application/octet-stream", size: 1).showsAsText)
+        XCTAssertFalse(OrbitFile(id: "c", filename: "a.exe", mimeType: "application/octet-stream", size: 1).showsAsText)
+        XCTAssertEqual(FileKind(mime: "application/vnd.openxmlformats-officedocument.wordprocessingml.document"), .other)
+    }
+
     func testDecodesBrowse() throws {
         let listing = try OrbitAPI.listing(Self.browse)
         XCTAssertEqual(listing.folders.map(\.id), ["f1"])

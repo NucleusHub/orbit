@@ -2796,6 +2796,36 @@
         }
       }
     },
+    "This file can't be previewed. Share it to open it elsewhere." : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Náhled tohoto souboru se nepodařilo vytvořit. Nasdílejte ho a otevřete jinde."
+          }
+        }
+      }
+    },
+    "This archive is empty." : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Archiv je prázdný."
+          }
+        }
+      }
+    },
+    "The archive holds more than is listed here." : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Archiv obsahuje víc položek, než je tu vypsáno."
+          }
+        }
+      }
+    },
     "This image can't be shown here. Share it to open it elsewhere." : {
       "localizations" : {
         "cs" : {

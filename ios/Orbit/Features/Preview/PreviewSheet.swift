@@ -151,6 +151,10 @@ private struct FilePage: View {
         } else if file.isEditableText, file.size <= 1_000_000, files.ownFaceIDLock(.file(file)) == nil {
             // A text file's preview is its editor. Locked or large ones stay read-only.
             EditableTextPage(file: file, unsaved: $unsaved, replaced: replaced)
+        } else if let made = file.serverPreview {
+            MadePreview(file: file, kind: made)
+        } else if file.showsAsText {
+            TextPreview(file: file)
         } else {
             switch file.kind {
             case .image: ImagePreview(file: file)
@@ -209,6 +213,7 @@ private struct NoPreview: View {
 private struct Loaded<Content: View>: View {
     let file: OrbitFile
     let maxBytes: Int64?
+    var made = false
     @ViewBuilder let content: (Data) -> Content
     @Environment(FilesStore.self) private var files
     @State private var data: Data?
@@ -234,7 +239,9 @@ private struct Loaded<Content: View>: View {
                 return
             }
             do {
-                data = try await files.data(for: file)
+                data = made ? try await files.previewData(for: file) : try await files.data(for: file)
+            } catch OrbitError.server(422, _) where made {
+                problem = String(localized: "This file can't be previewed. Share it to open it elsewhere.")
             } catch OrbitError.forbidden {
                 // A search hit inside a protected folder: its plain URL is refused until unlocked.
                 locked = true
@@ -358,13 +365,85 @@ private struct PDFKitView: UIViewRepresentable {
     }
 }
 
+/// A file shown through what the server makes of it. The first time takes a few seconds.
+private struct MadePreview: View {
+    let file: OrbitFile
+    let kind: ServerPreview
+
+    var body: some View {
+        Loaded(file: file, maxBytes: nil, made: true) { data in
+            switch kind {
+            case .pdf:
+                if let document = PDFDocument(data: data) { PDFKitView(document: document) } else { broken }
+            case .image:
+                if let image = UIImage(data: data) {
+                    ZoomContainer {
+                        let view = UIImageView(image: image)
+                        view.contentMode = .scaleAspectFit
+                        return view
+                    }
+                    .accessibilityLabel(Text(verbatim: file.filename))
+                } else { broken }
+            case .archive:
+                if let listing = try? JSONDecoder().decode(ArchiveListing.self, from: data) { ArchiveView(listing: listing) } else { broken }
+            }
+        }
+    }
+
+    private var broken: some View {
+        PreviewProblem(message: String(localized: "This file can't be previewed. Share it to open it elsewhere."))
+    }
+}
+
+struct ArchiveListing: Decodable {
+    struct Entry: Decodable { let path: String, dir: Bool, size: Int64 }
+    let entries: [Entry]
+    let cut: Bool
+    var files: [Entry] { entries.filter { !$0.dir }.sorted { $0.path.localizedStandardCompare($1.path) == .orderedAscending } }
+}
+
+private struct ArchiveView: View {
+    let files: [ArchiveListing.Entry]
+    let cut: Bool
+
+    init(listing: ArchiveListing) {
+        files = listing.files
+        cut = listing.cut
+    }
+
+    var body: some View {
+        if files.isEmpty {
+            PreviewProblem(message: String(localized: "This archive is empty."))
+        } else {
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    ForEach(files.indices, id: \.self) { i in
+                        HStack(alignment: .firstTextBaseline, spacing: 16) {
+                            Text(verbatim: files[i].path).font(.system(size: 15)).foregroundStyle(.white.opacity(0.9))
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            Text(verbatim: Formatting.size(files[i].size)).font(.system(size: 13)).foregroundStyle(.white.opacity(0.6)).monospacedDigit()
+                        }
+                        .padding(.vertical, 10)
+                        Divider().overlay(.white.opacity(0.1))
+                    }
+                    if cut {
+                        Text("The archive holds more than is listed here.").font(.system(size: 13)).foregroundStyle(.white.opacity(0.6)).padding(.vertical, 12)
+                    }
+                }
+                .padding(.horizontal, 16)
+            }
+        }
+    }
+}
+
 struct TextPreview: View {
     let file: OrbitFile
 
     var body: some View {
         Loaded(file: file, maxBytes: 1_000_000) { data in
             ScrollView {
-                Text(verbatim: String(decoding: data, as: UTF8.self))
+                // Old Czech files use windows-1250.
+                Text(verbatim: String(data: data, encoding: .utf8) ?? String(data: data, encoding: .windowsCP1250) ?? String(decoding: data, as: UTF8.self))
                     .font(.system(size: 13, design: .monospaced))
                     .foregroundStyle(.white.opacity(0.9))
                     .textSelection(.enabled)

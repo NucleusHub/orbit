@@ -164,6 +164,15 @@ final class FilesStore {
 
     func data(for file: OrbitFile) async throws -> Data { try await reading(file, service.data) }
 
+    /// The server's PDF, JPEG or list of contents for a file that can't be shown as it is.
+    func previewData(for file: OrbitFile) async throws -> Data {
+        try await reading(file) { try await self.service.data(at: Self.previewPath($0)) }
+    }
+
+    nonisolated static func previewPath(_ rawPath: String) -> String {
+        rawPath.replacingOccurrences(of: #"/raw(?=\?|$)"#, with: "/preview", options: .regularExpression)
+    }
+
     /// Reads through a file's URL. A missing or refused one gets another try with a password already given.
     private func reading<T>(_ file: OrbitFile, _ read: (String) async throws -> T) async throws -> T {
         if let url = resolvedURL(for: file) {
